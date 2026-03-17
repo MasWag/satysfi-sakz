@@ -1,6 +1,5 @@
 @require: list
 @require: base/context
-
 @import: ./drawable
 
 %% A scene is a complete 2D drawing built from drawables that share one local origin.

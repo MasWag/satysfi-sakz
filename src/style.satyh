@@ -16,7 +16,6 @@ end = struct
 
     let default = Style(Some(0.5pt, Color.black), None)
     let none = Style(None, None)
-
     let make stroke fill = Style(stroke, fill)
     let stroke-only thickness color = Style(Some(thickness, color), None)
     let fill-only color = Style(None, Some color)

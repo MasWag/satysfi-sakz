@@ -1,7 +1,6 @@
 @require: gr
 @require: list
 @require: base/length
-
 @import: ./anchor
 @import: ./style
 
@@ -26,17 +25,17 @@ end = struct
         let filled =
             match Style.fill style with
                 | None -> []
-                | Some color -> [fill color path]
-        in
+                | Some color -> [
+                    fill color path;
+                ] in
         let stroked =
             match Style.stroke style with
                 | None -> []
-                | Some(thickness, color) -> [stroke thickness color path]
-        in
+                | Some(thickness, color) -> [
+                    stroke thickness color path;
+                ] in
         List.append filled stroked
-
     let rectangle center width height = Rectangle(center, width, height)
-
     let circle center radius = Circle(center, radius)
 
     let line-height ib =
@@ -54,7 +53,10 @@ end = struct
             | ib :: rest -> line-height ib +' line-margin +' total-height rest
 
     let max-width ibs =
-        List.fold-left (fun acc ib -> Length.max acc (line-width ib)) 0mm ibs
+        List.fold-left
+            (fun acc ib -> Length.max acc (line-width ib))
+            0mm
+            ibs
 
     let text-block ctx (centerx, centery) lines =
         let ibs = List.map (read-inline ctx) lines in
@@ -81,49 +83,50 @@ end = struct
             | TextBlock((centerx, centery), ibs) ->
                 let blockwidth = max-width ibs in
                 let blockheight = total-height ibs in
-                Anchor.fold
-                    (centerx, centery)
-                    (centerx, centery +' blockheight *' 0.5)
-                    (centerx, centery -' blockheight *' 0.5)
-                    (centerx +' blockwidth *' 0.5, centery)
-                    (centerx -' blockwidth *' 0.5, centery)
-                    which
+                    Anchor.fold
+                        (centerx, centery)
+                        (centerx, centery +' blockheight *' 0.5)
+                        (centerx, centery -' blockheight *' 0.5)
+                        (centerx +' blockwidth *' 0.5, centery)
+                        (centerx -' blockwidth *' 0.5, centery)
+                        which
 
     let render style node =
         match node with
             | Rectangle((centerx, centery), width, height) ->
-                fun (originx, originy) -> (let x = originx +' centerx -' width *' 0.5 in
-                let y = originy +' centery -' height *' 0.5 in
+                fun (originx, originy) ->
+                    (let x = originx +' centerx -' width *' 0.5 in
+                    let y = originy +' centery -' height *' 0.5 in
                     render-path style (Gr.rectangle (x, y) (x +' width, y +' height)))
             | Circle((centerx, centery), radius) ->
-                fun (originx, originy) ->
-                    render-path style (Gr.circle (originx +' centerx, originy +' centery) radius)
-            | TextBlock((centerx, centery), ibs) -> (let blockwidth = max-width ibs in
-            let blockheight = total-height ibs in
-                fun (originx, originy) -> (let _ = blockwidth in
-                let _ = blockheight in
-                let totalheight =
-                    List.fold-left
-                        (fun acc ib -> acc +' line-height ib +' line-margin)
-                        0mm
-                        ibs in
-                let topcentery = originy +' centery +' totalheight *' 0.5 -' line-margin in
-                let accumulatedheight =
-                    List.fold-left
-                        (fun acc ib -> (
-                            match acc with
-                                | [] -> [
-                                    line-height ib +' line-margin;
-                                ]
-                                | head :: rem ->
-                                    (head +' line-height ib +' line-margin) :: head :: rem))
-                        []
-                        ibs in
-                let ibheight = List.zip ibs (0mm :: (List.reverse accumulatedheight)) in
-                let rendercenterx = originx +' centerx in
-                List.map
-                    (fun (ib, height) -> (
-                        let currentheight = line-height ib in
-                        Gr.text-centering (rendercenterx, topcentery -' currentheight *' 0.5 -' height) ib))
-                    ibheight))
+                fun (originx, originy) -> render-path style (Gr.circle (originx +' centerx, originy +' centery) radius)
+            | TextBlock((centerx, centery), ibs) ->
+                (let blockwidth = max-width ibs in
+                let blockheight = total-height ibs in
+                    fun (originx, originy) ->
+                        (let _ = blockwidth in
+                        let _ = blockheight in
+                        let totalheight =
+                            List.fold-left
+                                (fun acc ib -> acc +' line-height ib +' line-margin)
+                                0mm
+                                ibs in
+                        let topcentery = originy +' centery +' totalheight *' 0.5 -' line-margin in
+                        let accumulatedheight =
+                            List.fold-left
+                                (fun acc ib ->
+                                    (match acc with
+                                        | [] -> [
+                                            line-height ib +' line-margin;
+                                        ]
+                                        | head :: rem -> (head +' line-height ib +' line-margin) :: head :: rem))
+                                []
+                                ibs in
+                        let ibheight = List.zip ibs (0mm :: (List.reverse accumulatedheight)) in
+                        let rendercenterx = originx +' centerx in
+                            List.map
+                                (fun (ib, height) ->
+                                    (let currentheight = line-height ib in
+                                    Gr.text-centering (rendercenterx, topcentery -' currentheight *' 0.5 -' height) ib))
+                                ibheight))
 end

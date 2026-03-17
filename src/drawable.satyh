@@ -1,5 +1,4 @@
 @require: list
-
 @import: ./anchor
 @import: ./edge
 @import: ./node
@@ -20,12 +19,12 @@ end = struct
     let render drawable =
         match drawable with
             | Drawable(render) -> render
-
     let of-node style node = Drawable(Node.render style node)
     let of-edge style edge = Drawable(Edge.render style edge)
 
     let attach target which (offset-x, offset-y) drawable =
-        Drawable(fun (origin-x, origin-y) -> (let (anchor-x, anchor-y) = Node.anchor which target in
+        Drawable(fun (origin-x, origin-y) ->
+            (let (anchor-x, anchor-y) = Node.anchor which target in
             render drawable (origin-x +' anchor-x +' offset-x, origin-y +' anchor-y +' offset-y)))
 
     let group drawables =
