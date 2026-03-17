@@ -1,0 +1,27 @@
+%% Named anchors shared by nodes, edge endpoints, and attachments.
+%% This module provides the common anchor vocabulary for the v2 API.
+module Anchor: sig
+    type t
+    val center: t
+    val north: t
+    val south: t
+    val east: t
+    val west: t
+    val fold: 'a -> 'a -> 'a -> 'a -> 'a -> t -> 'a
+end = struct
+    type t = Center | North | South | East | West
+
+    let center = Center
+    let north = North
+    let south = South
+    let east = East
+    let west = West
+
+    let fold center north south east west anchor =
+        match anchor with
+            | Center -> center
+            | North -> north
+            | South -> south
+            | East -> east
+            | West -> west
+end

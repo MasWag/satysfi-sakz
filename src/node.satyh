@@ -2,130 +2,128 @@
 @require: list
 @require: base/length
 
+@import: ./anchor
+@import: ./style
+
+%% Geometric drawing primitives with total anchor queries.
+%% Nodes are style-free values; styling and composition happen in higher-level modules.
 module Node: sig
     type t
-    % Make a new node 
-    val rectangle: point -> length -> length -> length -> t
-    val text: context -> point -> inline-text list -> t
+    val rectangle: point -> length -> length -> t
     val circle: point -> length -> t
-    val filled-circle: point -> length -> color -> t
-    % Add text to a node if applicable
-    val with-text: inline-text list -> t -> t
-    % Get an anchor point of the node
-    val center: t -> point
-    val north: t -> point
-    val south: t -> point
-    val east: t -> point
-    val west: t -> point
-    % Draw the node
-    val draw: context -> t -> point -> graphics list
+    val text-block: context -> point -> inline-text list -> t
+    val anchor: Anchor.t -> t -> point
+    val render: Style.t -> t -> point -> graphics list
 end = struct
     type t =
-        | Rectangle of point * length * length * length * (inline-text list) option
-        | Text of point * inline-boxes list
+        | Rectangle of point * length * length
         | Circle of point * length
-        | FilledCircle of point * length * color
+        | TextBlock of point * inline-boxes list
 
-    let rectangle center width height depth = Rectangle(center, width, height, depth, None)
-
-    let with-text it node =
-        match node with
-            | Rectangle(center, width, height, depth, _) -> Rectangle(center, width, height, depth, Some it)
-            | _ -> node
-    let text ctx center it = Text(center, List.map (read-inline ctx) it)
-
-    let center node =
-        match node with
-            | Rectangle(center, _, _, _, _) -> center
-            | Text(center, _) -> center
-
-    let circle center radius = Circle(center, radius)
-    let filled-circle center radius color = FilledCircle(center, radius, color)
-
-    let north node =
-        match node with
-            | Rectangle((center-x, center-y), _, height, _, _) -> (center-x, center-y +' height *' 0.5)
-            | Text((center-x, center-y), ib) -> let total-height =
-                List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                acc +' height)) 0.0mm ib in
-            (center-x, center-y +' total-height *' 0.5)
-
-    let south node =
-        match node with
-            | Rectangle((center-x, center-y), _, height, _, _) -> (center-x, center-y -' height *' 0.5)
-            | Text((center-x, center-y), ib) -> let total-height =
-                List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                acc +' height)) 0.0mm ib in
-            (center-x, center-y -' total-height *' 0.5)
-
-    let east node =
-        match node with
-            | Rectangle((center-x, center-y), width, _, _, _) -> (center-x +' width *' 0.5, center-y)
-            | Text((center-x, center-y), ib) -> let max-width =
-                List.fold-left (fun acc ib -> (let (width, _, _) = get-natural-metrics ib in
-                Length.max acc width)) 0.0mm ib in
-            (center-x +' max-width *' 0.5, center-y)
-
-    let west node =
-        match node with
-            | Rectangle((center-x, center-y), width, _, _, _) -> (center-x -' width *' 0.5, center-y)
-            | Text((center-x, center-y), ib) -> let max-width =
-                List.fold-left (fun acc ib -> (let (width, _, _) = get-natural-metrics ib in
-                Length.max acc width)) 0.0mm ib in
-            (center-x -' max-width *' 0.5, center-y)
     let line-margin = 0.75mm
 
-    let draw ctx node =
+    let render-path style path =
+        let filled =
+            match Style.fill style with
+                | None -> []
+                | Some color -> [fill color path]
+        in
+        let stroked =
+            match Style.stroke style with
+                | None -> []
+                | Some(thickness, color) -> [stroke thickness color path]
+        in
+        List.append filled stroked
+
+    let rectangle center width height = Rectangle(center, width, height)
+
+    let circle center radius = Circle(center, radius)
+
+    let line-height ib =
+        let (_, height, _) = get-natural-metrics ib in
+        height
+
+    let line-width ib =
+        let (width, _, _) = get-natural-metrics ib in
+        width
+
+    let-rec total-height ibs =
+        match ibs with
+            | [] -> 0mm
+            | ib :: [] -> line-height ib
+            | ib :: rest -> line-height ib +' line-margin +' total-height rest
+
+    let max-width ibs =
+        List.fold-left (fun acc ib -> Length.max acc (line-width ib)) 0mm ibs
+
+    let text-block ctx (centerx, centery) lines =
+        let ibs = List.map (read-inline ctx) lines in
+        TextBlock((centerx, centery), ibs)
+
+    let anchor which node =
         match node with
-            | Rectangle((center-x, center-y), width, height, depth, it) -> (let thickness = 0.5pt in
-            let color = Color.black in
-            let origin-x = center-x -' width *' 0.5 in
-            let origin-y = center-y -' height *' 0.5 in
-                fun (x, y) -> (let x = x +' origin-x in
-                let y = y +' origin-y -' depth in
-                let center-x = x +' width *' 0.5 in
-                let center-y = y +' height *' 0.5 in
-                let rectangle = stroke thickness color (Gr.rectangle (x, y) (x +' width, y +' height)) in
-                    match it with
-                        | None -> [rectangle;]
-                        | Some it -> (let ib = List.map (read-inline ctx) it in
-                        let total-height =
-                            List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                            acc +' height +' line-margin)) 0mm ib in
-                        let top-center-y = center-y +' total-height *' 0.5 -' line-margin in
-                        let accumulated-height =
-                            List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                                match acc with
-                                    | [] -> [
-                                        height +' line-margin;
-                                    ]
-                                    | head :: rem -> (head +' height +' line-margin) :: head :: rem)) [] ib in
-                        let ib-height = List.zip ib (0mm :: (List.reverse accumulated-height)) in
-                            rectangle :: List.map (fun (ib, height) -> (let (_, current-height, _) = get-natural-metrics ib in
-                            Gr.text-centering (center-x, top-center-y -' current-height *' 0.5 -' height) ib)) ib-height)))
-            | Text((center-x, center-y), ib) -> (let color = Color.black in
-                fun (x, y) -> (let x = x +' center-x in
-                let total-height =
-                    List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                    acc +' height +' line-margin)) 0mm ib in
-                let accumulated-height =
-                    List.fold-left (fun acc ib -> (let (_, height, _) = get-natural-metrics ib in
-                        match acc with
-                            | [] -> [
-                                height +' line-margin;
-                            ]
-                            | head :: rem -> (head +' height +' line-margin) :: head :: rem)) [] ib in
-                let ib-height = List.zip ib (0mm :: (List.reverse accumulated-height)) in
-                let y = y +' center-y in
-                    List.map (fun (ib, height) -> (let (_, current-height, _) = get-natural-metrics ib in
-                    Gr.text-centering (x, y -' current-height *' 0.5 -' height) ib)) ib-height))
-           | Circle((center-x, center-y), radius) -> (let thickness = 0.5pt in
-               let color = Color.black in
-               fun (x, y) -> (let x = x +' center-x in
-               let y = y +' center-y in
-                   [stroke thickness color (Gr.circle (x, y) radius);]))
-           | FilledCircle((center-x, center-y), radius, color) -> (let thickness = 0.5pt in
-               fun (x, y) -> (let x = x +' center-x in
-               let y = y +' center-y in
-                   [fill color (Gr.circle (x, y) radius);]))
+            | Rectangle((centerx, centery), width, height) ->
+                Anchor.fold
+                    (centerx, centery)
+                    (centerx, centery +' height *' 0.5)
+                    (centerx, centery -' height *' 0.5)
+                    (centerx +' width *' 0.5, centery)
+                    (centerx -' width *' 0.5, centery)
+                    which
+            | Circle((centerx, centery), radius) ->
+                Anchor.fold
+                    (centerx, centery)
+                    (centerx, centery +' radius)
+                    (centerx, centery -' radius)
+                    (centerx +' radius, centery)
+                    (centerx -' radius, centery)
+                    which
+            | TextBlock((centerx, centery), ibs) ->
+                let blockwidth = max-width ibs in
+                let blockheight = total-height ibs in
+                Anchor.fold
+                    (centerx, centery)
+                    (centerx, centery +' blockheight *' 0.5)
+                    (centerx, centery -' blockheight *' 0.5)
+                    (centerx +' blockwidth *' 0.5, centery)
+                    (centerx -' blockwidth *' 0.5, centery)
+                    which
+
+    let render style node =
+        match node with
+            | Rectangle((centerx, centery), width, height) ->
+                fun (originx, originy) -> (let x = originx +' centerx -' width *' 0.5 in
+                let y = originy +' centery -' height *' 0.5 in
+                    render-path style (Gr.rectangle (x, y) (x +' width, y +' height)))
+            | Circle((centerx, centery), radius) ->
+                fun (originx, originy) ->
+                    render-path style (Gr.circle (originx +' centerx, originy +' centery) radius)
+            | TextBlock((centerx, centery), ibs) -> (let blockwidth = max-width ibs in
+            let blockheight = total-height ibs in
+                fun (originx, originy) -> (let _ = blockwidth in
+                let _ = blockheight in
+                let totalheight =
+                    List.fold-left
+                        (fun acc ib -> acc +' line-height ib +' line-margin)
+                        0mm
+                        ibs in
+                let topcentery = originy +' centery +' totalheight *' 0.5 -' line-margin in
+                let accumulatedheight =
+                    List.fold-left
+                        (fun acc ib -> (
+                            match acc with
+                                | [] -> [
+                                    line-height ib +' line-margin;
+                                ]
+                                | head :: rem ->
+                                    (head +' line-height ib +' line-margin) :: head :: rem))
+                        []
+                        ibs in
+                let ibheight = List.zip ibs (0mm :: (List.reverse accumulatedheight)) in
+                let rendercenterx = originx +' centerx in
+                List.map
+                    (fun (ib, height) -> (
+                        let currentheight = line-height ib in
+                        Gr.text-centering (rendercenterx, topcentery -' currentheight *' 0.5 -' height) ib))
+                    ibheight))
 end

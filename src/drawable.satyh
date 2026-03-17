@@ -1,0 +1,37 @@
+@require: list
+
+@import: ./anchor
+@import: ./edge
+@import: ./node
+@import: ./style
+
+%% Renderable members of a scene.
+%% A drawable is one styled node, edge, attachment, or group placed in a shared 2D coordinate space.
+module Drawable: sig
+    type t
+    val of-node: Style.t -> Node.t -> t
+    val of-edge: Style.t -> Edge.t -> t
+    val attach: Node.t -> Anchor.t -> point -> t -> t
+    val group: t list -> t
+    val render: t -> point -> graphics list
+end = struct
+    type t = Drawable of (point -> graphics list)
+
+    let render drawable =
+        match drawable with
+            | Drawable(render) -> render
+
+    let of-node style node = Drawable(Node.render style node)
+    let of-edge style edge = Drawable(Edge.render style edge)
+
+    let attach target which (offset-x, offset-y) drawable =
+        Drawable(fun (origin-x, origin-y) -> (let (anchor-x, anchor-y) = Node.anchor which target in
+            render drawable (origin-x +' anchor-x +' offset-x, origin-y +' anchor-y +' offset-y)))
+
+    let group drawables =
+        Drawable(fun origin ->
+            List.fold-left
+                (fun acc drawable -> List.append acc (render drawable origin))
+                []
+                drawables)
+end

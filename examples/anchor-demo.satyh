@@ -1,0 +1,64 @@
+@require: base/context
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/scene
+
+let-inline ctx \anchor-demo =
+    let w = 10cm in
+    let h = 5cm in
+    let d = 0mm in
+    let ctx = Context.set-font-size 9pt ctx in
+    let base-style = Style.default in
+    let filled-style = Style.make (Some(0.5pt, Color.black)) (Some(Color.rgb 0.85 0.95 1.0)) in
+    let text-style = Style.none in
+    let rect = Node.rectangle (2.8cm, 3.2cm) 2.8cm 1.2cm in
+    let circle = Node.circle (7.2cm, 3.2cm) 0.8cm in
+    let note = Node.text-block ctx (5cm, 1.2cm) {
+        | Generic anchors
+        | stay stable under labels |
+        } in
+    let rect-label =
+        Node.text-block ctx (0mm, 0mm) {
+        | Rectangle |
+        }
+            |> Drawable.of-node text-style
+            |> Drawable.attach rect Anchor.center (0mm, 0mm) in
+    let circle-label =
+        Node.text-block ctx (0mm, 0mm) {
+        | Circle |
+        }
+            |> Drawable.of-node text-style
+            |> Drawable.attach circle Anchor.north (0mm, 6mm) in
+    let drawables =
+        [
+            Drawable.of-node base-style rect;
+            Drawable.of-node filled-style circle;
+            Drawable.of-node text-style note;
+            rect-label;
+            circle-label;
+            Drawable.of-edge base-style (Edge.arrow [
+                Edge.point (1cm, 3.2cm);
+                Edge.anchor rect Anchor.center;
+            ]);
+            Drawable.of-edge base-style (Edge.arrow [
+                Edge.point (2.8cm, 4.8cm);
+                Edge.anchor rect Anchor.north;
+            ]);
+            Drawable.of-edge base-style (Edge.arrow [
+                Edge.anchor rect Anchor.east;
+                Edge.anchor circle Anchor.west;
+            ]);
+            Drawable.of-edge base-style (Edge.arrow [
+                Edge.anchor circle Anchor.south;
+                Edge.anchor note Anchor.north;
+            ]);
+            Drawable.of-edge base-style (Edge.arrow [
+                Edge.anchor note Anchor.west;
+                Edge.point (1cm, 1.2cm);
+            ]);
+        ] in
+    inline-graphics w h d (Scene.render ctx drawables)

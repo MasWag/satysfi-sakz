@@ -1,0 +1,31 @@
+@require: gr
+
+%% Rendering styles for drawable items.
+%% A style carries optional stroke and fill settings that are applied at render time.
+module Style: sig
+    type t
+    val default: t
+    val none: t
+    val make: (length * color) option -> color option -> t
+    val stroke-only: length -> color -> t
+    val fill-only: color -> t
+    val stroke: t -> (length * color) option
+    val fill: t -> color option
+end = struct
+    type t = Style of ((length * color) option) * (color option)
+
+    let default = Style(Some(0.5pt, Color.black), None)
+    let none = Style(None, None)
+
+    let make stroke fill = Style(stroke, fill)
+    let stroke-only thickness color = Style(Some(thickness, color), None)
+    let fill-only color = Style(None, Some color)
+
+    let stroke style =
+        match style with
+            | Style(stroke, _) -> stroke
+
+    let fill style =
+        match style with
+            | Style(_, fill) -> fill
+end

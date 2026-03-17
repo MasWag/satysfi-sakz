@@ -1,0 +1,11 @@
+@require: stdja
+@import: ./anchor-demo
+
+StdJa.document (|
+    title = { Anchor demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { \anchor-demo; }
+>

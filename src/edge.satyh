@@ -1,47 +1,82 @@
-@require: base/list-ext
-@require: option
+@require: gr
+@require: list
 
+@import: ./anchor
+@import: ./node
+@import: ./style
+
+%% Edge geometry built from absolute points or node-anchor references.
+%% Arrowheads remain part of the edge geometry while styling is supplied separately.
 module Edge: sig
+    type point-source
     type t
-    % Make an edge of a certain shape
-    val line: point list -> t
-    val arrow: point list -> t
-    % Draw an edge
-    val draw: t -> point -> path list
+    val point: point -> point-source
+    val anchor: Node.t -> Anchor.t -> point-source
+    val line: point-source list -> t
+    val arrow: point-source list -> t
+    val render: Style.t -> t -> point -> graphics list
 end = struct
-    type t =  | Line of point list | Arrow of point list
+    type point-source =
+        | Point of point
+        | AnchorPoint of Node.t * Anchor.t
+
+    type t =
+        | Line of point-source list
+        | Arrow of point-source list
+
+    let point pt = Point pt
+    let anchor node which = AnchorPoint(node, which)
 
     let line points = Line points
     let arrow points = Arrow points
 
-    let-rec draw edge (origin-x, origin-y) = match edge with
-            | Line points -> (let points = List.map (fun (x, y) -> ((x +' origin-x), (y +' origin-y))) points in
-            let init = List.init points in
-            let tail = List.tail points in
-                match init with
-                    | None -> []
-                    | Some init -> (match tail with
-                        | None -> []
-                        | Some tail -> let zipped = List.zip init tail in
-                        List.map (fun (from, to) -> Gr.line from to) zipped))
-            | Arrow points -> let path = draw (Line points) (origin-x, origin-y) in
+    let resolve-point (origin-x, origin-y) source =
+        match source with
+            | Point(x, y) -> (origin-x +' x, origin-y +' y)
+            | AnchorPoint(node, which) -> let (x, y) = Node.anchor which node in
+                (origin-x +' x, origin-y +' y)
+
+    let-rec resolve-points origin sources =
+        match sources with
+            | [] -> []
+            | source :: rest -> resolve-point origin source :: resolve-points origin rest
+
+    let-rec segments points =
+        match points with
+            | from :: (to :: rest) -> Gr.line from to :: segments (to :: rest)
+            | _ -> []
+
+    let stroke-paths style paths =
+        match Style.stroke style with
+            | None -> []
+            | Some(thickness, color) -> List.map (stroke thickness color) paths
+
+    let arrow-heads (last-x, last-y) (second-last-x, second-last-y) =
+        let theta = Geom.atan2-point (last-x, last-y) (second-last-x, second-last-y) in
+        let arrow-len = 3mm in
+        let phi =
+            [
+                theta +. math-pi /. 6.;
+                theta -. math-pi /. 6.;
+            ] in
+        let arrow-ends =
+            List.map
+                (fun phi -> (last-x +' arrow-len *' (cos phi), last-y +' arrow-len *' (sin phi)))
+                phi
+        in
+        List.map (Gr.line (last-x, last-y)) arrow-ends
+
+    let render style edge origin =
+        let render-line sources =
+            sources |> resolve-points origin |> segments |> stroke-paths style
+        in
+        match edge with
+            | Line sources -> render-line sources
+            | Arrow sources ->
+                let line-graphics = render-line sources in
+                let points = resolve-points origin sources in
                 match List.reverse points with
-                    | [] -> path
-                    | _ :: [] -> path
-                    | last :: (second-last :: _) -> let (last-x, last-y) = last in
-                    let (second-last-x, second-last-y) = second-last in
-                    let last-x = last-x +' origin-x in
-                    let last-y = last-y +' origin-y in
-                    let second-last-x = second-last-x +' origin-x in
-                    let second-last-y = second-last-y +' origin-y in
-                    let theta = Geom.atan2-point last second-last in
-                    let arrow-len = 3mm in
-                    let phi =
-                        [
-                            theta +. math-pi /. 6.;
-                            theta -. math-pi /. 6.;
-                        ] in
-                    let arrow-ends = List.map (fun phi -> (last-x +' arrow-len *' (cos phi), last-y +' arrow-len *' (sin phi))) phi in
-                    let arrow-heads = List.map (Gr.line (last-x, last-y)) arrow-ends in
-                    List.append path arrow-heads
+                    | last :: (second-last :: _) ->
+                        List.append line-graphics (stroke-paths style (arrow-heads last second-last))
+                    | _ -> line-graphics
 end

@@ -1,9 +1,0 @@
-@require: list
-
-module Graphicx: sig
-    val append: (point -> 'a list) -> (point -> 'a list) -> (point -> 'a list)
-    val concat: (point -> 'a list) list -> (point -> 'a list)
-end = struct
-    let append lst1 lst2 = fun point -> List.append (lst1 point) (lst2 point)
-    let concat lst = fun point -> List.fold-left (fun acc f -> List.append acc (f point)) [] lst
-end

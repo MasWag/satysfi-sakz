@@ -1,0 +1,17 @@
+@require: list
+@require: base/context
+
+@import: ./drawable
+
+%% A scene is a complete 2D drawing built from drawables that share one local origin.
+%% This module renders that assembled drawing into SATySFi graphics.
+module Scene: sig
+    val render: context -> Drawable.t list -> point -> graphics list
+end = struct
+    let render ctx drawables origin =
+        let _ = ctx in
+            List.fold-left
+                (fun acc drawable -> List.append acc (Drawable.render drawable origin))
+                []
+                drawables
+end
