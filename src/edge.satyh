@@ -1,0 +1,47 @@
+@require: base/list-ext
+@require: option
+
+module Edge: sig
+    type t
+    % Make an edge of a certain shape
+    val line: point list -> t
+    val arrow: point list -> t
+    % Draw an edge
+    val draw: t -> point -> path list
+end = struct
+    type t =  | Line of point list | Arrow of point list
+
+    let line points = Line points
+    let arrow points = Arrow points
+
+    let-rec draw edge (origin-x, origin-y) = match edge with
+            | Line points -> (let points = List.map (fun (x, y) -> ((x +' origin-x), (y +' origin-y))) points in
+            let init = List.init points in
+            let tail = List.tail points in
+                match init with
+                    | None -> []
+                    | Some init -> (match tail with
+                        | None -> []
+                        | Some tail -> let zipped = List.zip init tail in
+                        List.map (fun (from, to) -> Gr.line from to) zipped))
+            | Arrow points -> let path = draw (Line points) (origin-x, origin-y) in
+                match List.reverse points with
+                    | [] -> path
+                    | _ :: [] -> path
+                    | last :: (second-last :: _) -> let (last-x, last-y) = last in
+                    let (second-last-x, second-last-y) = second-last in
+                    let last-x = last-x +' origin-x in
+                    let last-y = last-y +' origin-y in
+                    let second-last-x = second-last-x +' origin-x in
+                    let second-last-y = second-last-y +' origin-y in
+                    let theta = Geom.atan2-point last second-last in
+                    let arrow-len = 3mm in
+                    let phi =
+                        [
+                            theta +. math-pi /. 6.;
+                            theta -. math-pi /. 6.;
+                        ] in
+                    let arrow-ends = List.map (fun phi -> (last-x +' arrow-len *' (cos phi), last-y +' arrow-len *' (sin phi))) phi in
+                    let arrow-heads = List.map (Gr.line (last-x, last-y)) arrow-ends in
+                    List.append path arrow-heads
+end

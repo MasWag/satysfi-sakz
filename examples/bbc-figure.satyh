@@ -1,0 +1,139 @@
+@require: base/context
+
+@import: ../src/graphicx
+@import: ../src/node
+@import: ../src/edge
+
+let-inline ctx \bbc-workflow =
+    let w = 13cm in
+    let h = 4cm in
+    let d = 0mm in
+    let thickness = 0.5pt in
+    let color = Color.black in
+    let center-x = w *' 0.5 in
+    let box-width = 3.5cm in
+    let box-height = 1.25cm in
+    let box-depth = 0cm in
+    let ctx = Context.set-font-size 7pt ctx in
+    let first-box =
+        Node.rectangle (center-x, h -' 0.5cm) box-width box-height box-depth
+            |> Node.with-text {
+        | (A) システム ${\system} を近似する
+        | ミーリー機械 ${\mealy} を学習
+        | (能動的オートマトン学習) |
+        } in
+    let initial-point =
+        let (x, y) = Node.center first-box in (x, y +' 1.25cm) in
+    let (_, first-y) = Node.center first-box in
+    let second-box =
+        Node.rectangle (center-x, first-y -' 2cm) box-width box-height box-depth
+            |> Node.with-text {
+        | (B) ミーリー機械 ${\mealy} が
+        | LTL式 ${\formula} を充たすことを
+        |モデル検査を用いて検証 |
+        } in
+    let (_, second-y) = Node.center second-box in
+    let third-box =
+        Node.rectangle (center-x +' 5.5cm, second-y) box-width box-height box-depth
+            |> Node.with-text {
+        | (C) システム ${\system} に
+        |入力列 ${\trace} を与えて実行 |
+        } in
+    let (third-x, _) = Node.center third-box in
+    let fourth-box =
+        Node.rectangle (center-x -' 5.5cm, second-y) (box-width +' 0.5cm) box-height box-depth
+            |> Node.with-text {
+        | (D) システム ${\system} とミーリー機械 ${\mealy}
+        | に様々な入力列を与えて比較
+        |(等価性テスト) |
+        } in
+    let (fourth-x, _) = Node.center fourth-box in
+    let negative-end =
+        Node.text ctx (third-x, second-y -' 1.5cm) {
+        | システム ${\system} はLTL式${\formula}を違反
+        | (証拠となる入力列 ${\trace}) |
+        } in
+    let positive-end =
+        Node.text ctx (fourth-x, second-y -' 1.5cm) {
+        | システム ${\system} は (恐らく) ${\formula} を充足 |
+        } in
+    let model-checking-true =
+        Node.text ctx (center-x -' 2.6cm, second-y +' 0.5cm) {
+        | ${\mealy} は ${\formula} を充足|
+        } in
+    let model-checking-false =
+        Node.text ctx (center-x +' 2.75cm, second-y +' 0.75cm) {
+        | ${\mealy} は ${\formula} を違反|
+        | 証拠となる入力 ${\trace} |
+        } in
+    let cex-true =
+        Node.text ctx (center-x +' 3.5cm, first-y +' 0.5cm) {
+        | ${\system(\trace)} は ${\formula} を充足|
+        } in
+    let cex-false =
+        Node.text ctx (third-x -' 1.5cm, second-y -' 1.0cm) {
+        | ${\system(\trace)} は ${\formula} を違反|
+        } in
+    let equivalence-true =
+        Node.text ctx (fourth-x +' 2.2cm, second-y -' 1.0cm) {
+        | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} が見つからない |
+        } in
+    let equivalence-false =
+        Node.text ctx (center-x -' 3.5cm, first-y +' 0.5cm) {
+        | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} を発見|
+        } in
+    let edges =
+        List.map (Edge.draw) [
+            Edge.arrow [
+                initial-point;
+                Node.north first-box;
+            ];
+            Edge.arrow [
+                Node.south first-box;
+                Node.north second-box;
+            ];
+            Edge.arrow [
+                Node.east second-box;
+                Node.west third-box;
+            ];
+            Edge.arrow [
+                Node.north third-box;
+                (third-x, first-y);
+                Node.east first-box;
+            ];
+            Edge.arrow [
+                Node.west second-box;
+                Node.east fourth-box;
+            ];
+            Edge.arrow [
+                Node.north fourth-box;
+                (fourth-x, first-y);
+                Node.west first-box;
+            ];
+            Edge.arrow [
+                Node.south third-box;
+                Node.north negative-end;
+            ];
+            Edge.arrow [
+                Node.south fourth-box;
+                Node.north positive-end;
+            ];
+        ]
+            |> Graphicx.concat in
+    let nodes =
+        List.map (Node.draw ctx) [
+            first-box;
+            second-box;
+            third-box;
+            fourth-box;
+            positive-end;
+            negative-end;
+            model-checking-true;
+            model-checking-false;
+            cex-true;
+            cex-false;
+            equivalence-true;
+            equivalence-false;
+        ]
+            |> Graphicx.concat in
+    inline-graphics w h d (Graphicx.append (fun (x, y) -> List.map (stroke thickness color) (edges (x, y))) nodes)
