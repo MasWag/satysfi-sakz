@@ -1,5 +1,6 @@
-# satysfi-sakz
+SATySFi-SakZ
+============
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-Vector drawing library for SATySFi
+SakZ is a vector drawing library for SATySFi.
