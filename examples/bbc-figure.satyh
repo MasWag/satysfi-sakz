@@ -4,6 +4,11 @@
 @import: ../src/node
 @import: ../src/edge
 
+let-math \system = ${\mathcal{S}}
+let-math \mealy = ${\mathcal{M}}
+let-math \formula = ${\phi}
+let-math \trace = ${\sigma}
+
 let-inline ctx \bbc-workflow =
     let w = 13cm in
     let h = 4cm in

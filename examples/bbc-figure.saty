@@ -1,0 +1,11 @@
+@require: stdja
+@import: ./bbc-figure
+
+StdJa.document (|
+    title = { Example figure };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { \bbc-workflow; }
+>
