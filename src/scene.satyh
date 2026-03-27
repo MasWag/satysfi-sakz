@@ -7,10 +7,11 @@
 module Scene: sig
     val render: context -> Drawable.t list -> point -> graphics list
 end = struct
-    let render ctx drawables origin =
+    let render ctx drawables =
         let _ = ctx in
-            List.fold-left
-                (fun acc drawable -> List.append acc (Drawable.render drawable origin))
-                []
-                drawables
+            fun origin ->
+                List.fold-left
+                    (fun acc drawable -> List.append acc (Drawable.render drawable origin))
+                    []
+                    drawables
 end

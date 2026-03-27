@@ -1,0 +1,84 @@
+@require: base/context
+@require: gr
+@require: list
+@require: picture
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/node
+
+StdJa.document (|
+    title = { Rounded rectangle demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p {
+        \picture(12cm)(4.8cm)(fun info -> (
+            let stroke-color = Color.black in
+            let fill-color = Color.rgb 0.88 0.95 1.0 in
+            let sharp = Node.rectangle (2.0cm, 2.9cm) 2.4cm 1.2cm in
+            let rounded = Node.rounded-rectangle (6.0cm, 2.9cm) 2.4cm 1.2cm 4mm in
+            let clamped = Node.rounded-rectangle (10.0cm, 2.9cm) 2.4cm 1.2cm 1.0cm in
+            let sharp-path =
+                let x = 2.0cm -' 2.4cm *' 0.5 in
+                let y = 2.9cm -' 1.2cm *' 0.5 in
+                    start-path (x, y)
+                        |> line-to (x, y +' 1.2cm)
+                        |> line-to (x +' 2.4cm, y +' 1.2cm)
+                        |> line-to (x +' 2.4cm, y)
+                        |> close-with-line in
+            let rounded-radius = length-max 0mm (length-min 4mm (length-min 2.4cm 1.2cm *' 0.5)) in
+            let rounded-path =
+                let x = 6.0cm -' 2.4cm *' 0.5 in
+                let y = 2.9cm -' 1.2cm *' 0.5 in
+                let t = rounded-radius *' 0.4 in
+                    start-path (x, y +' rounded-radius)
+                        |> bezier-to (x, y +' t) (x +' t, y) (x +' rounded-radius, y)
+                        |> line-to (x +' 2.4cm -' rounded-radius, y)
+                        |> bezier-to (x +' 2.4cm -' t, y) (x +' 2.4cm, y +' t) (x +' 2.4cm, y +' rounded-radius)
+                        |> line-to (x +' 2.4cm, y +' 1.2cm -' rounded-radius)
+                        |> bezier-to (x +' 2.4cm, y +' 1.2cm -' t) (x +' 2.4cm -' t, y +' 1.2cm) (x +' 2.4cm -' rounded-radius, y +' 1.2cm)
+                        |> line-to (x +' rounded-radius, y +' 1.2cm)
+                        |> bezier-to (x +' t, y +' 1.2cm) (x, y +' 1.2cm -' t) (x, y +' 1.2cm -' rounded-radius)
+                        |> close-with-line in
+            let clamped-radius = length-max 0mm (length-min 1.0cm (length-min 2.4cm 1.2cm *' 0.5)) in
+            let clamped-path =
+                let x = 10.0cm -' 2.4cm *' 0.5 in
+                let y = 2.9cm -' 1.2cm *' 0.5 in
+                let t = clamped-radius *' 0.4 in
+                    start-path (x, y +' clamped-radius)
+                        |> bezier-to (x, y +' t) (x +' t, y) (x +' clamped-radius, y)
+                        |> line-to (x +' 2.4cm -' clamped-radius, y)
+                        |> bezier-to (x +' 2.4cm -' t, y) (x +' 2.4cm, y +' t) (x +' 2.4cm, y +' clamped-radius)
+                        |> line-to (x +' 2.4cm, y +' 1.2cm -' clamped-radius)
+                        |> bezier-to (x +' 2.4cm, y +' 1.2cm -' t) (x +' 2.4cm -' t, y +' 1.2cm) (x +' 2.4cm -' clamped-radius, y +' 1.2cm)
+                        |> line-to (x +' clamped-radius, y +' 1.2cm)
+                        |> bezier-to (x +' t, y +' 1.2cm) (x, y +' 1.2cm -' t) (x, y +' 1.2cm -' clamped-radius)
+                        |> close-with-line in
+            let sharp-label = Picture.node info (2.0cm, 2.9cm) {sharp} in
+            let rounded-label = Picture.node info (6.0cm, 2.9cm) {rounded 4mm} in
+            let clamped-label = Picture.node info (10.0cm, 2.9cm) {requested 10mm} in
+            let clamp-note = Picture.node info (10.0cm, 0.95cm) {clamped to 6mm (half of height)} in
+                List.concat [
+                    [
+                        fill fill-color sharp-path;
+                        stroke 0.5pt stroke-color sharp-path;
+                        fill fill-color rounded-path;
+                        stroke 0.5pt stroke-color rounded-path;
+                        fill fill-color clamped-path;
+                        stroke 0.5pt stroke-color clamped-path;
+                    ];
+                    Picture.draw-node sharp-label;
+                    Picture.draw-node rounded-label;
+                    Picture.draw-node clamped-label;
+                    Picture.draw-node clamp-note;
+                    Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (2.0cm, 4.2cm) (Node.anchor Anchor.north sharp);
+                    Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (6.0cm, 4.2cm) (Node.anchor Anchor.north rounded);
+                    Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (10.0cm, 4.2cm) (Node.anchor Anchor.north clamped);
+                    Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (Node.anchor Anchor.east sharp) (Node.anchor Anchor.west rounded);
+                    Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (Node.anchor Anchor.east rounded) (Node.anchor Anchor.west clamped);
+                ]
+        ));
+    }
+>

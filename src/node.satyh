@@ -9,13 +9,17 @@
 module Node: sig
     type t
     val rectangle: point -> length -> length -> t
+    val rounded-rectangle: point -> length -> length -> length -> t
     val circle: point -> length -> t
     val text-block: context -> point -> inline-text list -> t
     val anchor: Anchor.t -> t -> point
     val render: Style.t -> t -> point -> graphics list
 end = struct
+    type box-corner-style =
+        | SharpCorners
+        | UniformRadius of length
     type t =
-        | Rectangle of point * length * length
+        | Box of point * length * length * box-corner-style
         | Circle of point * length
         | TextBlock of point * inline-boxes list
 
@@ -35,7 +39,31 @@ end = struct
                     stroke thickness color path;
                 ] in
         List.append filled stroked
-    let rectangle center width height = Rectangle(center, width, height)
+
+    let clamp-box-radius width height radius =
+        let max-radius = length-min width height *' 0.5 in
+        length-max 0mm (length-min radius max-radius)
+
+    let box-anchor which (centerx, centery) width height =
+        Anchor.fold
+            (centerx, centery)
+            (centerx, centery +' height *' 0.5)
+            (centerx, centery -' height *' 0.5)
+            (centerx +' width *' 0.5, centery)
+            (centerx -' width *' 0.5, centery)
+            which
+
+    let box-path (x, y) width height corner-style =
+        let opposite = (x +' width, y +' height) in
+        match corner-style with
+            | SharpCorners -> Gr.rectangle (x, y) opposite
+            | UniformRadius radius ->
+                let radius = clamp-box-radius width height radius in
+                    if radius >' 0mm then Gr.rectangle-round radius (x, y) opposite
+                    else Gr.rectangle (x, y) opposite
+
+    let rectangle center width height = Box(center, width, height, SharpCorners)
+    let rounded-rectangle center width height radius = Box(center, width, height, UniformRadius radius)
     let circle center radius = Circle(center, radius)
 
     let line-height ib =
@@ -64,14 +92,8 @@ end = struct
 
     let anchor which node =
         match node with
-            | Rectangle((centerx, centery), width, height) ->
-                Anchor.fold
-                    (centerx, centery)
-                    (centerx, centery +' height *' 0.5)
-                    (centerx, centery -' height *' 0.5)
-                    (centerx +' width *' 0.5, centery)
-                    (centerx -' width *' 0.5, centery)
-                    which
+            | Box((centerx, centery), width, height, _) ->
+                box-anchor which (centerx, centery) width height
             | Circle((centerx, centery), radius) ->
                 Anchor.fold
                     (centerx, centery)
@@ -93,11 +115,11 @@ end = struct
 
     let render style node =
         match node with
-            | Rectangle((centerx, centery), width, height) ->
+            | Box((centerx, centery), width, height, corner-style) ->
                 fun (originx, originy) ->
                     (let x = originx +' centerx -' width *' 0.5 in
                     let y = originy +' centery -' height *' 0.5 in
-                    render-path style (Gr.rectangle (x, y) (x +' width, y +' height)))
+                    render-path style (box-path (x, y) width height corner-style))
             | Circle((centerx, centery), radius) ->
                 fun (originx, originy) -> render-path style (Gr.circle (originx +' centerx, originy +' centery) radius)
             | TextBlock((centerx, centery), ibs) ->
