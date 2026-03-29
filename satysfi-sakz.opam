@@ -1,0 +1,30 @@
+opam-version: "2.0"
+name: "satysfi-sakz"
+version: "0.0.1"
+synopsis: "A vector drawing library for SATySFi"
+description: """
+SakZ is a vector drawing library for SATySFi.
+
+It provides composable nodes, edges, drawables, and scenes for building
+diagrams in SATySFi documents.
+"""
+maintainer: "Masaki Waga <masakiwaga@gmail.com>"
+authors: [
+  "Masaki Waga <masakiwaga@gmail.com>"
+]
+license: "MIT"
+homepage: "https://github.com/MasWag/satysfi-sakz"
+bug-reports: "https://github.com/MasWag/satysfi-sakz/issues"
+dev-repo: "git+https://github.com/MasWag/satysfi-sakz.git"
+depends: [
+  "satysfi" {>= "0.0.6" & < "0.1.0"}
+  "satyrographos" {>= "0.0.2" & < "0.0.3"}
+  "satysfi-base" {>= "1.0.0" & < "2.0.0"}
+]
+build: []
+install: [
+  ["satyrographos" "opam" "install"
+   "--name" "sakz"
+   "--prefix" "%{prefix}%"
+   "--script" "%{build}%/Satyristes"]
+]

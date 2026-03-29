@@ -1,0 +1,18 @@
+name: build
+on: [push, pull_request]
+
+jobs:
+  check-opam-sanity:
+    name: Check sanity of opam/Satyristes
+    runs-on: ubuntu-latest
+    container:
+      image: amutake/satysfi:0.0.6
+    steps:
+      - uses: actions/checkout@v6
+      - name: Try install sakz
+        run: |
+          export HOME=/root
+          eval $(opam env)
+          opam update
+          opam pin add "file://${PWD}"
+          satyrographos install -l sakz
