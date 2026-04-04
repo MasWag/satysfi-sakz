@@ -157,6 +157,7 @@ let-inline ctx \bbc-workflow =
             ]);
         ] in
     inline-graphics w h d (Scene.render ctx drawables)
+in
 
 StdJa.document (|
     title = { Example figure };

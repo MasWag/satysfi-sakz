@@ -63,6 +63,7 @@ let-inline ctx \anchor-demo =
             ]);
         ] in
     inline-graphics w h d (Scene.render ctx drawables)
+in
 
 StdJa.document (|
     title = { Anchor demo };
