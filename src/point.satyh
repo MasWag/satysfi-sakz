@@ -1,0 +1,12 @@
+@require: base/length
+
+%% Point-space helpers for translating coordinates in the shared 2D plane.
+module Point: sig
+    val shift-x: length -> point -> point
+    val shift-y: length -> point -> point
+    val shift: length -> length -> point -> point
+end = struct
+    let shift-x dx (x, y) = (x +' dx, y)
+    let shift-y dy (x, y) = (x, y +' dy)
+    let shift dx dy (x, y) = (x +' dx, y +' dy)
+end

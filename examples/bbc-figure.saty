@@ -6,6 +6,7 @@
 @import: ../src/node
 @import: ../src/edge
 @import: ../src/drawable
+@import: ../src/point
 @import: ../src/scene
 
 let-math \system = ${\mathcal{S}}
@@ -26,17 +27,17 @@ let-inline ctx \bbc-workflow =
     let first-box =
         Node.rectangle (center-x, h -' 0.5cm) box-width box-height in
     let initial-point =
-        let (x, y) = Node.anchor Anchor.center first-box in
-        (x, y +' 1.25cm) in
+        Node.anchor Anchor.center first-box
+        |> Point.shift-y 1.25cm in
     let (_, first-y) = Node.anchor Anchor.center first-box in
     let second-box =
         Node.rectangle (center-x, first-y -' 2cm) box-width box-height in
     let (_, second-y) = Node.anchor Anchor.center second-box in
     let third-box =
-        Node.rectangle (center-x +' 5.5cm, second-y) box-width box-height in
+        Node.rectangle (Point.shift-x 5.5cm(center-x, second-y)  ) box-width box-height in
     let (third-x, _) = Node.anchor Anchor.center third-box in
     let fourth-box =
-        Node.rectangle (center-x -' 5.5cm, second-y) (box-width +' 0.5cm) box-height in
+        Node.rectangle (Point.shift-x (0mm -' 5.5cm) (center-x, second-y)) (box-width +' 0.5cm) box-height in
     let (fourth-x, _) = Node.anchor Anchor.center fourth-box in
     let first-box-label =
         Node.text-block ctx (0mm, 0mm) {
@@ -70,37 +71,37 @@ let-inline ctx \bbc-workflow =
             |> Drawable.of-node text-style
             |> Drawable.attach fourth-box Anchor.center (0mm, 0mm) in
     let negative-end =
-        Node.text-block ctx (third-x, second-y -' 1.5cm) {
+        Node.text-block ctx (Point.shift 0mm (0mm -' 1.5cm) (third-x, second-y)) {
         | システム ${\system} はLTL式${\formula}を違反
         | (証拠となる入力列 ${\trace}) |
         } in
     let positive-end =
-        Node.text-block ctx (fourth-x, second-y -' 1.5cm) {
+        Node.text-block ctx (Point.shift 0mm (0mm -' 1.5cm) (fourth-x, second-y) ) {
         | システム ${\system} は (恐らく) ${\formula} を充足 |
         } in
     let model-checking-true =
-        Node.text-block ctx (center-x -' 2.6cm, second-y +' 0.5cm) {
+        Node.text-block ctx (Point.shift (0mm -' 2.6cm) 0.5cm (center-x, second-y) ) {
         | ${\mealy} は ${\formula} を充足|
         } in
     let model-checking-false =
-        Node.text-block ctx (center-x +' 2.75cm, second-y +' 0.75cm) {
+        Node.text-block ctx (Point.shift 2.75cm 0.75cm (center-x, second-y)) {
         | ${\mealy} は ${\formula} を違反|
         | 証拠となる入力 ${\trace} |
         } in
     let cex-true =
-        Node.text-block ctx (center-x +' 3.5cm, first-y +' 0.5cm) {
+        Node.text-block ctx (Point.shift 3.5cm 0.5cm (center-x, first-y)) {
         | ${\system(\trace)} は ${\formula} を充足|
         } in
     let cex-false =
-        Node.text-block ctx (third-x -' 1.5cm, second-y -' 1.0cm) {
+        Node.text-block ctx (Point.shift (0mm -' 1.5cm) (0mm -' 1.0cm) (third-x, second-y)) {
         | ${\system(\trace)} は ${\formula} を違反|
         } in
     let equivalence-true =
-        Node.text-block ctx (fourth-x +' 2.2cm, second-y -' 1.0cm) {
+        Node.text-block ctx (Point.shift 2.2cm (0mm -' 1.0cm) (fourth-x, second-y)) {
         | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} が見つからない |
         } in
     let equivalence-false =
-        Node.text-block ctx (center-x -' 3.5cm, first-y +' 0.5cm) {
+        Node.text-block ctx (Point.shift (0mm -' 3.5cm) 0.5cm (center-x, first-y) ) {
         | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} を発見|
         } in
     let drawables =
@@ -149,11 +150,13 @@ let-inline ctx \bbc-workflow =
             ]);
             Drawable.of-edge box-style (Edge.arrow [
                 Edge.anchor third-box Anchor.south;
-                Edge.anchor negative-end Anchor.north;
+                Edge.anchor negative-end Anchor.north
+                  |> Edge.shift-point-source-y 2mm;
             ]);
             Drawable.of-edge box-style (Edge.arrow [
                 Edge.anchor fourth-box Anchor.south;
-                Edge.anchor positive-end Anchor.north;
+                Edge.anchor positive-end Anchor.north
+                  |> Edge.shift-point-source-y 2mm;
             ]);
         ] in
     inline-graphics w h d (Scene.render ctx drawables)

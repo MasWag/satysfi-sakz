@@ -8,6 +8,7 @@ SakZ is a vector drawing library for SATySFi.
 Core Concepts
 -------------
 
+- `Point`: utility helpers for shifting points in the shared coordinate space.
 - `Node`: geometric primitives such as rectangles, circles, and text blocks.
 - `Edge`: connectors built from points or node anchors.
 - `Drawable`: a styled node, edge, attachment, or group placed in a shared coordinate space.

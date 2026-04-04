@@ -2,6 +2,7 @@
 @import: ./anchor
 @import: ./edge
 @import: ./node
+@import: ./point
 @import: ./style
 
 %% Renderable members of a scene.
@@ -25,7 +26,8 @@ end = struct
     let attach target which (offset-x, offset-y) drawable =
         Drawable(fun (origin-x, origin-y) ->
             (let (anchor-x, anchor-y) = Node.anchor which target in
-            render drawable (origin-x +' anchor-x +' offset-x, origin-y +' anchor-y +' offset-y)))
+            let anchor-origin = Point.shift anchor-x anchor-y (origin-x, origin-y) in
+            render drawable (Point.shift offset-x offset-y anchor-origin)))
 
     let group drawables =
         Drawable(fun origin ->

@@ -2,6 +2,7 @@
 @require: list
 @import: ./anchor
 @import: ./node
+@import: ./point
 @import: ./style
 
 %% Edge geometry built from absolute points or node-anchor references.
@@ -11,6 +12,9 @@ module Edge: sig
     type t
     val point: point -> point-source
     val anchor: Node.t -> Anchor.t -> point-source
+    val shift-point-source-x: length -> point-source -> point-source
+    val shift-point-source-y: length -> point-source -> point-source
+    val shift-point-source: length -> length -> point-source -> point-source
     val line: point-source list -> t
     val arrow: point-source list -> t
     val render: Style.t -> t -> point -> graphics list
@@ -18,21 +22,33 @@ end = struct
     type point-source =
         | Point of point
         | AnchorPoint of Node.t * Anchor.t
+        | ShiftedPointSource of length * length * point-source
     type t =
         | Line of point-source list
         | Arrow of point-source list
 
     let point pt = Point pt
     let anchor node which = AnchorPoint(node, which)
+    let shift-point-source dx dy source =
+        match source with
+            | ShiftedPointSource(dx0, dy0, base-source) -> ShiftedPointSource(dx0 +' dx, dy0 +' dy, base-source)
+            | _ -> ShiftedPointSource(dx, dy, source)
+    let shift-point-source-x dx source = shift-point-source dx 0mm source
+    let shift-point-source-y dy source = shift-point-source 0mm dy source
     let line points = Line points
     let arrow points = Arrow points
 
+    let-rec resolve-local-point source =
+        let local-point =
+            match source with
+                | Point(pt) -> pt
+                | AnchorPoint(node, which) -> Node.anchor which node
+                | ShiftedPointSource(dx, dy, base-source) -> Point.shift dx dy (resolve-local-point base-source) in
+        local-point
+
     let resolve-point (origin-x, origin-y) source =
-        match source with
-            | Point(x, y) -> (origin-x +' x, origin-y +' y)
-            | AnchorPoint(node, which) ->
-                let (x, y) = Node.anchor which node in
-                (origin-x +' x, origin-y +' y)
+        let local-point = resolve-local-point source in
+        Point.shift origin-x origin-y local-point
 
     let-rec resolve-points origin sources =
         match sources with
