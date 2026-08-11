@@ -1,5 +1,6 @@
 @require: gr
 @require: list
+@require: base/float
 @import: ./anchor
 @import: ./node
 @import: ./point
@@ -17,6 +18,8 @@ module Edge: sig
     val shift-point-source: length -> length -> point-source -> point-source
     val line: point-source list -> t
     val arrow: point-source list -> t
+    val double-line: length -> point-source list -> t
+    val double-arrow: length -> point-source list -> t
     val render: Style.t -> t -> point -> graphics list
 end = struct
     type point-source =
@@ -26,6 +29,8 @@ end = struct
     type t =
         | Line of point-source list
         | Arrow of point-source list
+        | DoubleLine of length * point-source list
+        | DoubleArrow of length * point-source list
 
     let point pt = Point pt
     let anchor node which = AnchorPoint(node, which)
@@ -37,6 +42,8 @@ end = struct
     let shift-point-source-y dy source = shift-point-source 0mm dy source
     let line points = Line points
     let arrow points = Arrow points
+    let double-line gap points = DoubleLine(gap, points)
+    let double-arrow gap points = DoubleArrow(gap, points)
 
     let-rec resolve-local-point source =
         let local-point =
@@ -60,21 +67,92 @@ end = struct
             | from :: (to :: rest) -> Gr.line from to :: segments (to :: rest)
             | _ -> []
 
+    let offset-point dx dy (x, y) = (x +' dx, y +' dy)
+
+    let offset-vector gap from to =
+        let theta = Geom.atan2-point to from +. math-pi /. 2. in
+        let dx = gap *' (cos theta) in
+        let dy = gap *' (sin theta) in
+            (dx, dy)
+
+    let intersect-offset-lines gap prev current next =
+        let (dx1, dy1) = offset-vector gap prev current in
+        let (dx2, dy2) = offset-vector gap current next in
+        let ((x1, y1) as line1-start) = offset-point dx1 dy1 prev in
+        let (x2, y2) = offset-point dx1 dy1 current in
+        let ((x3, y3) as fallback) = offset-point dx2 dy2 current in
+        let (x4, y4) = offset-point dx2 dy2 next in
+        let rx = (x2 -' x1) /' 1pt in
+        let ry = (y2 -' y1) /' 1pt in
+        let sx = (x4 -' x3) /' 1pt in
+        let sy = (y4 -' y3) /' 1pt in
+        let denom = rx *. sy -. ry *. sx in
+            if Float.is-zero denom then fallback
+            else
+                let qpx = (x3 -' x1) /' 1pt in
+                let qpy = (y3 -' y1) /' 1pt in
+                let t = (qpx *. sy -. qpy *. sx) /. denom in
+                    offset-point (1pt *' (t *. rx)) (1pt *' (t *. ry)) line1-start
+
+    let-rec offset-polyline-tail gap prev current rest =
+        match rest with
+            | [] ->
+                let (dx, dy) = offset-vector gap prev current in
+                    [offset-point dx dy current]
+            | next :: tail ->
+                intersect-offset-lines gap prev current next :: offset-polyline-tail gap current next tail
+
+    let offset-polyline gap points =
+        match points with
+            | first :: (second :: rest) ->
+                let (dx, dy) = offset-vector gap first second in
+                    offset-point dx dy first :: offset-polyline-tail gap first second rest
+            | _ -> []
+
+    let polyline-path points =
+        match points with
+            | first :: rest -> [Gr.poly-line first rest]
+            | _ -> []
+
+    let double-paths gap points =
+        List.append
+            (polyline-path (offset-polyline gap points))
+            (polyline-path (offset-polyline (0mm -' gap) points))
+
     let stroke-paths style paths =
         match Style.stroke style with
             | None -> []
             | Some(thickness, color) -> List.map (stroke thickness color) paths
+
+    let arrow-head-angle = math-pi /. 6.
 
     let arrow-heads (last-x, last-y) (second-last-x, second-last-y) =
         let theta = Geom.atan2-point (last-x, last-y) (second-last-x, second-last-y) in
         let arrow-len = 3mm in
         let phi =
             [
-                theta +. math-pi /. 6.;
-                theta -. math-pi /. 6.;
+                theta +. arrow-head-angle;
+                theta -. arrow-head-angle;
             ] in
         let arrow-ends = List.map (fun phi -> (last-x +' arrow-len *' (cos phi), last-y +' arrow-len *' (sin phi))) phi in
         List.map (Gr.line (last-x, last-y)) arrow-ends
+
+    let shorten-arrow-shaft-point gap (last-x, last-y) second-last =
+        let theta = Geom.atan2-point (last-x, last-y) second-last in
+        let shorten = gap *' (1. /. (tan arrow-head-angle)) in
+            (last-x +' shorten *' (cos theta), last-y +' shorten *' (sin theta))
+
+    let shorten-arrow-shaft gap points =
+        match List.reverse points with
+            | last :: (second-last :: rest) ->
+                List.reverse (shorten-arrow-shaft-point gap last second-last :: second-last :: rest)
+            | _ -> points
+
+    let append-arrow-head style line-graphics points =
+        match List.reverse points with
+            | last :: (second-last :: _) ->
+                List.append line-graphics (stroke-paths style (arrow-heads last second-last))
+            | _ -> line-graphics
 
     let render style edge origin =
         let render-line sources =
@@ -82,13 +160,25 @@ end = struct
                 |> resolve-points origin
                 |> segments
                 |> stroke-paths style in
+        let render-double-shaft gap sources =
+            sources
+                |> resolve-points origin
+                |> double-paths gap
+                |> stroke-paths style in
+        let render-double-arrow-shaft gap points =
+            points
+                |> shorten-arrow-shaft gap
+                |> double-paths gap
+                |> stroke-paths style in
             match edge with
                 | Line sources -> render-line sources
                 | Arrow sources ->
                     let line-graphics = render-line sources in
                     let points = resolve-points origin sources in
-                        match List.reverse points with
-                            | last :: (second-last :: _) ->
-                                List.append line-graphics (stroke-paths style (arrow-heads last second-last))
-                            | _ -> line-graphics
+                        append-arrow-head style line-graphics points
+                | DoubleLine(gap, sources) -> render-double-shaft gap sources
+                | DoubleArrow(gap, sources) ->
+                    let points = resolve-points origin sources in
+                    let line-graphics = render-double-arrow-shaft gap points in
+                        append-arrow-head style line-graphics points
 end
