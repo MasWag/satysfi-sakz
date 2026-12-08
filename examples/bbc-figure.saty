@@ -90,19 +90,19 @@ let-inline ctx \bbc-workflow =
         } in
     let cex-true =
         Node.text-block ctx (Point.shift 3.5cm 0.5cm (center-x, first-y)) {
-        | ${\system(\trace)} は ${\formula} を充足|
+        | ${\system (\trace)} は ${\formula} を充足|
         } in
     let cex-false =
         Node.text-block ctx (Point.shift (0mm -' 1.5cm) (0mm -' 1.0cm) (third-x, second-y)) {
-        | ${\system(\trace)} は ${\formula} を違反|
+        | ${\system (\trace)} は ${\formula} を違反|
         } in
     let equivalence-true =
         Node.text-block ctx (Point.shift 2.2cm (0mm -' 1.0cm) (fourth-x, second-y)) {
-        | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} が見つからない |
+        | ${\system (\trace) \neq \mealy (\trace)} なる ${\trace} が見つからない |
         } in
     let equivalence-false =
         Node.text-block ctx (Point.shift (0mm -' 3.5cm) 0.5cm (center-x, first-y) ) {
-        | ${\system(\trace) \neq \mealy(\trace)} なる ${\trace} を発見|
+        | ${\system (\trace) \neq \mealy (\trace)} なる ${\trace} を発見|
         } in
     let drawables =
         [
