@@ -1,0 +1,96 @@
+@require: gr
+@require: geom
+
+%% Arrowhead shapes for edges.
+%% An arrowhead is pure geometry (a shape with an axial length and a full width);
+%% its color and line thickness are taken from the edge's stroke style at render time.
+%%
+%%           width
+%%         |<----->|
+%%          \     /   ^
+%%           \   /    | length
+%%            \ /     v
+%%             * tip
+%%
+%% Negative dimensions are clamped to 0. An arrowhead whose length or width is 0
+%% draws nothing and does not shorten the shaft.
+module Arrowhead: sig
+    type t
+    %% `vee length width`: an open, stroked V-shaped head.
+    val vee: length -> length -> t
+    %% `triangle length width`: a filled triangular head (filled with the stroke color, not stroked).
+    val triangle: length -> length -> t
+    %% The historical SakZ arrowhead: a vee whose arms are 3mm long at +/- 30 degrees.
+    val default: t
+    %% `render head (thickness, color) tip from` draws the head at `tip`, pointing away from `from`.
+    %% Points are absolute. Nothing is drawn if `tip` and `from` coincide.
+    val render: t -> length * color -> point -> point -> graphics list
+    %% `retreat head thickness offset` is how far the shaft must stop short of the tip.
+    %% `offset` is the distance of the shaft's centre line from the edge axis
+    %% (0 for an ordinary arrow, the gap for each line of a double arrow).
+    %% - vee: `offset * length / (width / 2)`, so the lines of a double arrow meet the arms
+    %%   (an ordinary arrow keeps its shaft up to the tip, as before).
+    %% - triangle: the shaft ends inside the filled triangle, at least half-way into it,
+    %%   and far enough back that its full thickness is covered (clamped to `length`).
+    val retreat: t -> length -> length -> length
+    %% Whether two points coincide exactly.
+    val same-point: point -> point -> bool
+end = struct
+    type t =
+        | Vee of length * length
+        | Triangle of length * length
+
+    let non-negative len = if len <' 0pt then 0pt else len
+
+    let vee len width = Vee(non-negative len, non-negative width)
+    let triangle len width = Triangle(non-negative len, non-negative width)
+
+    let default-arm = 3mm
+    let default-half-angle = math-pi /. 6.
+    let default =
+        vee (default-arm *' (cos default-half-angle)) (default-arm *' (2. *. sin default-half-angle))
+
+    let dimensions head =
+        match head with
+            | Vee(len, width) -> (len, width)
+            | Triangle(len, width) -> (len, width)
+
+    let is-empty head =
+        let (len, width) = dimensions head in
+        not (len >' 0pt) || not (width >' 0pt)
+
+    let same-length a b = not (a <' b || a >' b)
+    let same-point (x1, y1) (x2, y2) = same-length x1 x2 && same-length y1 y2
+
+    %% Base corners of the head: the points at axial distance `len` behind the tip,
+    %% `width / 2` to either side of the axis.
+    let corners len width (tip-x, tip-y) from =
+        let theta = Geom.atan2-point (tip-x, tip-y) from in
+        let (ux, uy) = (cos theta, sin theta) in
+        let half = width *' 0.5 in
+        let (base-x, base-y) = (tip-x +' len *' ux, tip-y +' len *' uy) in
+            ((base-x -' half *' uy, base-y +' half *' ux), (base-x +' half *' uy, base-y -' half *' ux))
+
+    let render head (thickness, color) tip from =
+        if is-empty head || same-point tip from then []
+        else
+            match head with
+                | Vee(len, width) ->
+                    let (arm1, arm2) = corners len width tip from in
+                        [stroke thickness color (Gr.poly-line arm1 [tip; arm2])]
+                | Triangle(len, width) ->
+                    let (arm1, arm2) = corners len width tip from in
+                        [fill color (Gr.polygon arm1 [tip; arm2])]
+
+    let retreat head thickness offset =
+        if is-empty head then 0pt
+        else
+            match head with
+                | Vee(len, width) -> offset *' (len /' (width *' 0.5))
+                | Triangle(len, width) ->
+                    let needed = (offset +' thickness *' 0.5) /' (width *' 0.5) in
+                    let candidate = len *' needed in
+                        if candidate <' len *' 0.5 then len *' 0.5
+                        else if candidate >' len then len
+                        else candidate
+end

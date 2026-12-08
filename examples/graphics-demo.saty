@@ -1,0 +1,120 @@
+@require: base/context
+@require: base/graphics
+@require: base/path
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/arrowhead
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/shape
+@import: ../src/drawable
+@import: ../src/point
+@import: ../src/scene
+
+let blue = Color.rgb 0.2 0.4 0.8
+let light-blue = Color.rgb 0.86 0.92 1.0
+let orange = Color.rgb 0.95 0.55 0.15
+let light-orange = Color.rgb 1.0 0.9 0.78
+let green = Color.rgb 0.2 0.6 0.3
+
+let label ctx pt it =
+    Node.text-block ctx pt [it] |> Drawable.of-node Style.none
+
+%% (8) Arbitrary SATySFi graphics in a SakZ scene.
+let-inline ctx \raw-graphics =
+    let ctx = Context.set-font-size 8pt ctx in
+    %% `of-graphics`: the function receives the absolute origin and translates its output itself.
+    let dashed-ring =
+        Drawable.of-graphics (fun origin -> [
+            dashed-stroke 1pt (3pt, 2pt, 0pt) blue (Path.shift origin (Gr.circle (1.5cm, 1.4cm) 1cm));
+        ]) in
+    %% Rotated and scaled paths, using the `gr` path transformations.
+    let rotated-squares =
+        Drawable.of-graphics (fun origin ->
+            List.map (fun i -> (
+                let square = Gr.rectangle (3.6cm, 0.9cm) (4.6cm, 1.9cm) in
+                let angle = 15. *. (float i) in
+                    stroke 0.5pt orange (square |> Gr.rotate-path (4.1cm, 1.4cm) angle |> Path.shift origin)))
+                [0; 1; 2; 3; 4; 5]) in
+    %% `of-local-graphics`: graphics written in local coordinates, including text.
+    let ib = read-inline ctx {raw SATySFi text} in
+    let local =
+        Drawable.of-local-graphics [
+            fill light-orange (Gr.rectangle-round 0.2cm (5.7cm, 0.6cm) (8.7cm, 2.2cm));
+            dashed-stroke 0.5pt (2pt, 1pt, 0pt) orange (Gr.rectangle-round 0.2cm (5.7cm, 0.6cm) (8.7cm, 2.2cm));
+            Graphics.of-inline (5.9cm, 1.3cm) ib;
+        ] in
+    let drawables = [
+        dashed-ring;
+        rotated-squares;
+        local;
+        label ctx (1.5cm, 1.4cm) {of-graphics};
+    ] in
+    inline-graphics 9cm 2.6cm 0pt (Scene.render ctx drawables)
+
+%% (9) Composition and anchor-relative placement of the new drawables.
+%% Each decoration is defined around the local origin (0, 0) and placed with `attach`.
+let-inline ctx \composition =
+    let ctx = Context.set-font-size 8pt ctx in
+    let box = Node.rounded-rectangle (2cm, 2cm) 2.4cm 1.2cm 0.15cm in
+    let circle = Node.circle (8.5cm, 2cm) 0.7cm in
+    let star =
+        let point i =
+            let r = if i mod 2 == 0 then 0.35cm else 0.15cm in
+            let theta = math-pi /. 2. +. (float i) *. math-pi /. 5. in
+                (r *' (cos theta), r *' (sin theta)) in
+            Gr.polygon (point 0) (List.map point [1; 2; 3; 4; 5; 6; 7; 8; 9]) in
+    let badge =
+        Drawable.group [
+            Drawable.of-path (Style.make (Some(0.5pt, orange)) (Some light-orange)) star;
+            Drawable.of-local-graphics [stroke 0.3pt orange (Gr.circle (0cm, 0cm) 0.45cm)];
+        ] in
+    %% A block arrow from the box's east anchor to the circle's west anchor,
+    %% expressed relative to the box's east anchor.
+    let (bx, by) = Node.anchor Anchor.east box in
+    let (cx, cy) = Node.anchor Anchor.west circle in
+    let connector = Shape.block-arrow 0.5cm 1cm 0.6cm (0.15cm, 0cm) (cx -' bx -' 0.15cm, cy -' by) in
+    let wave =
+        Path.start (0cm, 0cm)
+            |> Path.bezier-to (0.25cm, 0.3cm) (0.5cm, 0.3cm) (0.75cm, 0cm)
+            |> Path.bezier-to (1cm, (0cm -' 0.3cm)) (1.25cm, (0cm -' 0.3cm)) (1.5cm, 0cm)
+            |> Path.terminate in
+    let drawables = [
+        Drawable.of-node (Style.make (Some(0.6pt, blue)) (Some light-blue)) box;
+        Drawable.of-node (Style.make (Some(0.6pt, green)) (Some(Color.rgb 0.88 0.96 0.88))) circle;
+        label ctx (0cm, 0cm) {node} |> Drawable.attach box Anchor.center (0cm, 0cm);
+        label ctx (0cm, 0cm) {circle} |> Drawable.attach circle Anchor.center (0cm, 0cm);
+        %% Group of a path and raw graphics, attached to two anchors.
+        badge |> Drawable.attach box Anchor.north (0.9cm, 0cm);
+        badge |> Drawable.attach circle Anchor.south (0cm, 0cm);
+        %% Block arrow placed relative to the box's east anchor.
+        Drawable.of-path (Style.fill-only (Color.gray 0.35)) connector |> Drawable.attach box Anchor.east (0cm, 0cm);
+        %% A Bezier wave under the box, repeated with `shift`.
+        Drawable.group [
+            Drawable.of-path (Style.stroke-only 0.8pt blue) wave;
+            Drawable.of-path (Style.stroke-only 0.8pt blue) wave |> Drawable.shift 1.5cm 0cm;
+        ] |> Drawable.attach box Anchor.south (0cm -' 1.5cm, 0cm -' 0.5cm);
+        %% An edge with a custom head next to the new drawables.
+        Drawable.of-edge Style.default (Edge.arrow-with (Arrowhead.triangle 2mm 1.5mm) [
+            Edge.anchor circle Anchor.north;
+            Edge.shift-point-source-y 0.8cm (Edge.anchor circle Anchor.north);
+            Edge.shift-point-source 0.8cm 0.8cm (Edge.anchor circle Anchor.east);
+        ]);
+    ] in
+    inline-graphics 10.5cm 3.6cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Graphics demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (8) Arbitrary graphics: \raw-graphics; }
+    +p { (9) Composition and placement: \composition; }
+>

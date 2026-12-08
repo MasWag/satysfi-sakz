@@ -1,4 +1,5 @@
 @require: gr
+@require: list
 
 %% Rendering styles for drawable items.
 %% A style carries optional stroke and fill settings that are applied at render time.
@@ -11,6 +12,11 @@ module Style: sig
     val fill-only: color -> t
     val stroke: t -> (length * color) option
     val fill: t -> color option
+    %% Paints a path in absolute coordinates: fill first (if any), then stroke (if any).
+    %% Filling an open path follows PDF semantics, i.e. the path is implicitly closed.
+    val paint: t -> path -> graphics list
+    %% Strokes a path in absolute coordinates, ignoring the fill setting.
+    val stroke-path: t -> path -> graphics list
 end = struct
     type t = Style of ((length * color) option) * (color option)
 
@@ -19,6 +25,19 @@ end = struct
     let make stroke fill = Style(stroke, fill)
     let stroke-only thickness color = Style(Some(thickness, color), None)
     let fill-only color = Style(None, Some color)
+
+    %% Defined before the `stroke`/`fill` accessors, which shadow the primitives of the same name.
+    let stroke-path style path =
+        match style with
+            | Style(None, _) -> []
+            | Style(Some(thickness, color), _) -> [stroke thickness color path]
+
+    let paint style path =
+        let filled =
+            match style with
+                | Style(_, None) -> []
+                | Style(_, Some color) -> [fill color path] in
+        List.append filled (stroke-path style path)
 
     let stroke style =
         match style with

@@ -1,0 +1,49 @@
+@require: gr
+@require: geom
+@import: ./point
+
+%% General-purpose closed shapes, returned as plain SATySFi `path` values in SakZ local coordinates.
+%% Render them with `Drawable.of-path style`, or transform them first with
+%% `Path.shift`, `Gr.rotate-path`, `Gr.scale-path`, or `unite-path`.
+module Shape: sig
+    %% `block-arrow shaft-width head-width head-length start tip` is a filled-arrow outline:
+    %% a rectangular shaft from `start` and a triangular head whose tip is at `tip`,
+    %% as a single closed 7-vertex contour. Any orientation is allowed.
+    %% Degenerate inputs:
+    %% - negative dimensions are clamped to 0;
+    %% - a head narrower than the shaft is widened to the shaft width;
+    %% - a head longer than the arrow is shortened to the arrow length (only the head remains);
+    %% - coincident `start` and `tip` yield a degenerate single-point path (invisible when filled).
+    val block-arrow: length -> length -> length -> point -> point -> path
+end = struct
+    let non-negative len = if len <' 0pt then 0pt else len
+
+    let block-arrow shaft-width head-width head-length start tip =
+        let shaft-width = non-negative shaft-width in
+        let head-width =
+            let w = non-negative head-width in
+                if w <' shaft-width then shaft-width else w in
+        let dist = Point.distance start tip in
+            if not (dist >' 0pt) then Gr.polygon start []
+            else
+                let head-length =
+                    let l = non-negative head-length in
+                        if l >' dist then dist else l in
+                let theta = Geom.atan2-point start tip in
+                let (ux, uy) = (cos theta, sin theta) in
+                %% `side half pt` moves `pt` by `half` along the left normal (negative `half`: right).
+                let side half (x, y) = (x -' half *' uy, y +' half *' ux) in
+                let (tip-x, tip-y) = tip in
+                let neck = (tip-x -' head-length *' ux, tip-y -' head-length *' uy) in
+                let shaft-half = shaft-width *' 0.5 in
+                let head-half = head-width *' 0.5 in
+                let minus len = 0pt -' len in
+                    Gr.polygon (side shaft-half start) [
+                        side shaft-half neck;
+                        side head-half neck;
+                        tip;
+                        side (minus head-half) neck;
+                        side (minus shaft-half) neck;
+                        side (minus shaft-half) start;
+                    ]
+end

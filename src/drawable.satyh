@@ -6,11 +6,29 @@
 @import: ./style
 
 %% Renderable members of a scene.
-%% A drawable is one styled node, edge, attachment, or group placed in a shared 2D coordinate space.
+%% A drawable is one styled node, edge, path, attachment, group, or piece of raw graphics
+%% placed in a shared 2D coordinate space.
+%%
+%% Coordinate convention: all geometry (nodes, edges, paths, shapes) is given in SakZ
+%% *local* coordinates. `render drawable origin` receives `origin`, the absolute position
+%% of the local point (0, 0), and translates everything by it.
 module Drawable: sig
     type t
     val of-node: Style.t -> Node.t -> t
     val of-edge: Style.t -> Edge.t -> t
+    %% A SATySFi path in local coordinates (e.g. built with `Path.start |> Path.line-to ...`,
+    %% `Gr.poly-line`, `Gr.polygon`, or `Shape.block-arrow`), painted with `Style.paint`:
+    %% fill first, then stroke. Filling an open path closes it implicitly (PDF semantics).
+    val of-path: Style.t -> path -> t
+    %% Arbitrary graphics. The function receives the absolute position of the local origin
+    %% and is responsible for translating its output by it, e.g. with `Graphics.shift origin`
+    %% or `Path.shift origin`.
+    val of-graphics: (point -> graphics list) -> t
+    %% Graphics already expressed in local coordinates; they are translated by the origin.
+    val of-local-graphics: graphics list -> t
+    %% Translates a drawable by (dx, dy).
+    val shift: length -> length -> t -> t
+    %% Places a drawable relative to an anchor of a node, plus an offset.
     val attach: Node.t -> Anchor.t -> point -> t -> t
     val group: t list -> t
     val render: t -> point -> graphics list
@@ -22,6 +40,12 @@ end = struct
             | Drawable(render) -> render
     let of-node style node = Drawable(Node.render style node)
     let of-edge style edge = Drawable(Edge.render style edge)
+    let of-path style path = Drawable(fun origin -> Style.paint style (shift-path origin path))
+    let of-graphics render-at = Drawable(render-at)
+    let of-local-graphics graphics = Drawable(fun origin -> List.map (shift-graphics origin) graphics)
+
+    let shift dx dy drawable =
+        Drawable(fun origin -> render drawable (Point.shift dx dy origin))
 
     let attach target which (offset-x, offset-y) drawable =
         Drawable(fun (origin-x, origin-y) ->

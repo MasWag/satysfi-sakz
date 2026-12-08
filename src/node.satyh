@@ -25,20 +25,7 @@ end = struct
 
     let line-margin = 0.75mm
 
-    let render-path style path =
-        let filled =
-            match Style.fill style with
-                | None -> []
-                | Some color -> [
-                    fill color path;
-                ] in
-        let stroked =
-            match Style.stroke style with
-                | None -> []
-                | Some(thickness, color) -> [
-                    stroke thickness color path;
-                ] in
-        List.append filled stroked
+    let render-path = Style.paint
 
     let clamp-box-radius width height radius =
         let max-radius = length-min width height *' 0.5 in

@@ -16,3 +16,11 @@ jobs:
           opam update
           opam pin add "file://${PWD}"
           satyrographos install -l sakz
+      - name: Compile examples
+        run: |
+          export HOME=/root
+          eval $(opam env)
+          for f in examples/*.saty; do
+            echo "Compiling $f"
+            satysfi "$f"
+          done
