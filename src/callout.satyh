@@ -1,0 +1,402 @@
+@require: pervasives
+@require: gr
+@require: list
+@import: ./anchor
+@import: ./bounds
+@import: ./content
+@import: ./node
+@import: ./point-source
+
+%% Anchor-based callouts (speech bubbles): a rectangular or rounded-rectangular body with a
+%% triangular pointer towards a target, drawn as a *single closed contour*.
+%%
+%% Construction order. A callout has two independent spatial parameters, the position of its
+%% body and the position of its target, and is built in this order:
+%% 1. build the body as an ordinary content-sized node, e.g.
+%%    `Node.fit Node.rectangle (Node.padding 2mm 1mm) content (0cm, 0cm)`;
+%% 2. position the body with the usual node operations (`Node.shift`, `Node.align`,
+%%    `Node.next-to`), possibly relative to the node it will point at;
+%% 3. `make shape target body` resolves the target (a `PointSource.t`) and replaces the body's
+%%    outline by the unified body-and-pointer contour.
+%% The result is an ordinary `Node.t` (use it with `Drawable.of-node`, `Edge.anchor`, ...).
+%% Translating a *completed* callout (`Node.shift`, `Node.align`, `Node.next-to`) translates
+%% everything, including the pointer tip; to keep the tip on its target, position the body and
+%% call `make` afterwards.
+%%
+%% Only the bounding box and the content of `body` are used: its outline is replaced, and the
+%% corner radius is the one of the callout shape. The body's reference point should be the
+%% center of its bounding box (true for all built-in shapes and for `Node.fit`).
+%%
+%% Coordinates: the target is resolved with `PointSource.resolve`, in the same local coordinates
+%% as the body; the scene origin is applied once, when the node is rendered.
+%%
+%% Pointer geometry. Let the body box have width w and height h, and corner radius r (clamped to
+%% [0, min(w, h) / 2], as in `Node.rounded-rectangle`).
+%% - Side: explicit (`on-side`) or automatic: the side through which the ray from the body
+%%   center towards the target leaves the body box (ties go to north/south).
+%% - Base position along the side: explicit (`at f`: the fraction f of the side, from its west
+%%   end for north/south and from its south end for east/west), or automatic: where the segment
+%%   from the body center to the target crosses the side.
+%% - The base lies on the straight part of the side (between the corner arcs). A base wider than
+%%   that part is narrowed to it, and the base is then moved along the side so that it does not
+%%   overlap a corner.
+%% - The tip is the target, or, with `with-separation d`, the point d short of the target on the
+%%   segment from the base midpoint to the target.
+%% The pointer triangle lies strictly beyond the side line and the body on or behind it, so the
+%% contour never intersects itself, and no zero-length edges are emitted.
+%%
+%% No pointer is drawn (the outline is the plain body, identical to `Gr.rectangle` or
+%% `Gr.rectangle-round`) when:
+%% - the target is not more than 0.001pt beyond the line of the (explicit or automatic) side,
+%%   in particular when it lies inside or on the body box;
+%% - the base width is 0 or negative, or the side has no straight part (e.g. the round end of a
+%%   pill shape);
+%% - the separation is not smaller than the distance from the base midpoint to the target;
+%% - the body has zero width or height.
+%% In these cases the anchors `tip`, `base`, `base-start`, and `base-end` all denote the point of
+%% the body boundary towards the target (the body center if the target is the center).
+%% Targets very close to the body give a flat pointer.
+%%
+%% Anchors of a completed callout:
+%% - `Anchor.center`: the body's reference point;
+%% - compass and `direction` anchors: on the *complete* outline (body and pointer). As the outline
+%%   may be concave, a ray from the center can cross it several times; the *outermost* (farthest)
+%%   crossing is returned. Compass anchors aim at the points of the complete bounding box (as for
+%%   every node), so with a pointer reaching beyond the body's extent they may be oblique;
+%% - `relative`: on the complete bounding box;
+%% - named anchors: `tip`, `base` (midpoint of the base), `base-start` and `base-end` (the base
+%%   ends, ordered like `at`), `body-center`, and the compass anchors of the body alone,
+%%   `body-north`, ..., `body-south-west` (on the body boundary, ignoring the pointer). They are
+%%   available as the constants below.
+%% Bounds: the node's bounding box is the union of the body box and the tip, which contains the
+%% whole outline; `body-bounds` gives the body box alone. Stroke thickness is not included.
+module Callout: sig
+    type side
+    val north: side
+    val south: side
+    val east: side
+    val west: side
+    %% The geometry of a callout, independent of any style.
+    type shape
+    %% `rectangle base-width`: sharp corners, automatic side and base position, no separation.
+    val rectangle: length -> shape
+    %% `rounded radius base-width`: like `rectangle`, with rounded corners.
+    val rounded: length -> length -> shape
+    %% The pointer leaves the given side.
+    val on-side: side -> shape -> shape
+    %% The base midpoint lies at the given fraction of the side (before clamping).
+    val at: float -> shape -> shape
+    %% The tip stops this far short of the target (negative values count as 0).
+    val with-separation: length -> shape -> shape
+    %% `make shape target body`: see above.
+    val make: shape -> PointSource.t -> Node.t -> Node.t
+    %% `fit shape options content center target` = `make shape target (Node.fit Node.rectangle
+    %% options content center)`, for bodies that need no further positioning.
+    val fit: shape -> Node.fit -> Content.t -> point -> PointSource.t -> Node.t
+    val tip: Anchor.t
+    val base: Anchor.t
+    val base-start: Anchor.t
+    val base-end: Anchor.t
+    val body-center: Anchor.t
+    val body-north: Anchor.t
+    val body-south: Anchor.t
+    val body-east: Anchor.t
+    val body-west: Anchor.t
+    val body-north-east: Anchor.t
+    val body-north-west: Anchor.t
+    val body-south-east: Anchor.t
+    val body-south-west: Anchor.t
+    %% The body box of a callout made by `make` (follows translations of the node).
+    val body-bounds: Node.t -> Bounds.t
+end = struct
+    type side =
+        | North
+        | South
+        | East
+        | West
+
+    let north = North
+    let south = South
+    let east = East
+    let west = West
+
+    %% radius, base width, side, base position, separation
+    type shape = Shape of length * length * side option * float option * length
+
+    let rectangle width = Shape(0pt, width, None, None, 0pt)
+    let rounded radius width = Shape(radius, width, None, None, 0pt)
+    let on-side side shape =
+        match shape with
+            | Shape(r, w, _, f, d) -> Shape(r, w, Some(side), f, d)
+    let at fraction shape =
+        match shape with
+            | Shape(r, w, s, _, d) -> Shape(r, w, s, Some(fraction), d)
+    let with-separation sep shape =
+        match shape with
+            | Shape(r, w, s, f, _) -> Shape(r, w, s, f, sep)
+
+    let tip = Anchor.named `tip`
+    let base = Anchor.named `base`
+    let base-start = Anchor.named `base-start`
+    let base-end = Anchor.named `base-end`
+    let body-center = Anchor.named `body-center`
+    let body-north = Anchor.named `body-north`
+    let body-south = Anchor.named `body-south`
+    let body-east = Anchor.named `body-east`
+    let body-west = Anchor.named `body-west`
+    let body-north-east = Anchor.named `body-north-east`
+    let body-north-west = Anchor.named `body-north-west`
+    let body-south-east = Anchor.named `body-south-east`
+    let body-south-west = Anchor.named `body-south-west`
+
+    let min-length a b = if a <' b then a else b
+    let max-length a b = if a >' b then a else b
+    let abs-length len = if len <' 0pt then 0pt -' len else len
+    let tolerance = 0.001pt
+    let near-zero len = not (abs-length len >' 0.0001pt)
+    let same-point (ax, ay) (bx, by) = near-zero (ax -' bx) && near-zero (ay -' by)
+    let float-lt a b = (1pt *' a) <' (1pt *' b)
+    let abs-float v = if float-lt v 0. then 0. -. v else v
+    let pt-of len = len /' 1pt
+
+    let distance (ax, ay) (bx, by) =
+        let dx = pt-of (bx -' ax) in
+        let dy = pt-of (by -' ay) in
+            if near-zero (1pt *' dx) && near-zero (1pt *' dy) then 0pt
+            else
+                %% hypot via atan2, avoiding a square root
+                let theta = atan2 dy dx in
+                let (c, s) = (cos theta, sin theta) in
+                    if float-lt (abs-float s) (abs-float c) then 1pt *' (dx /. c) else 1pt *' (dy /. s)
+
+    %% Side geometry for the body box ((x0, y0), (x1, y1)):
+    %% the coordinate along the side, the range of that coordinate, how far a point lies beyond
+    %% the side line, and the point at a given coordinate and distance beyond the line.
+    let along side (x, y) =
+        match side with
+            | North -> x
+            | South -> x
+            | East -> y
+            | West -> y
+
+    let side-range side ((x0, y0), (x1, y1)) =
+        match side with
+            | North -> (x0, x1)
+            | South -> (x0, x1)
+            | East -> (y0, y1)
+            | West -> (y0, y1)
+
+    let beyond side ((x0, y0), (x1, y1)) (x, y) =
+        match side with
+            | North -> y -' y1
+            | South -> y0 -' y
+            | East -> x -' x1
+            | West -> x0 -' x
+
+    let on-side-point side ((x0, y0), (x1, y1)) a =
+        match side with
+            | North -> (a, y1)
+            | South -> (a, y0)
+            | East -> (x1, a)
+            | West -> (x0, a)
+
+    let automatic-side (mx, my) w h (tx, ty) =
+        let dx = tx -' mx in
+        let dy = ty -' my in
+            if near-zero dx && near-zero dy then None
+            else
+                %% compare |dy| / (h/2) with |dx| / (w/2) without dividing
+                let vertical = not ((abs-length dy *' pt-of w) <' (abs-length dx *' pt-of h)) in
+                    if vertical then (if dy <' 0pt then Some(South) else Some(North))
+                    else (if dx <' 0pt then Some(West) else Some(East))
+
+    %% The pointer as (base-start, base-end, base-midpoint, tip), if one is drawn.
+    let pointer shape box (mx, my) target =
+        match shape with
+            | Shape(radius, width, side-opt, fraction-opt, separation) ->
+                let ((x0, y0), (x1, y1)) = box in
+                let w = x1 -' x0 in
+                let h = y1 -' y0 in
+                let r = max-length 0pt (min-length radius (min-length w h *' 0.5)) in
+                let side-opt =
+                    match side-opt with
+                        | Some(_) -> side-opt
+                        | None -> automatic-side (mx, my) w h target in
+                    if not (w >' 0pt && h >' 0pt) || not (width >' 0pt) then None
+                    else
+                        match side-opt with
+                            | None -> None
+                            | Some(side) ->
+                                let out = beyond side box target in
+                                let (lo, hi) = side-range side box in
+                                let straight-lo = lo +' r in
+                                let straight-hi = hi -' r in
+                                    if not (out >' tolerance) || not ((straight-hi -' straight-lo) >' tolerance) then None
+                                    else
+                                        let half = min-length (width *' 0.5) ((straight-hi -' straight-lo) *' 0.5) in
+                                        let requested =
+                                            match fraction-opt with
+                                                | Some(f) -> lo +' (hi -' lo) *' f
+                                                | None ->
+                                                    %% the crossing of the segment center -> target with the side line
+                                                    let inner = beyond side box (mx, my) in
+                                                    let a-m = along side (mx, my) in
+                                                    let a-t = along side target in
+                                                        a-m +' (a-t -' a-m) *' (pt-of (0pt -' inner) /. pt-of (out -' inner)) in
+                                        let mid = max-length (straight-lo +' half) (min-length (straight-hi -' half) requested) in
+                                        let base-mid = on-side-point side box mid in
+                                        let sep = max-length 0pt separation in
+                                        let dist = distance base-mid target in
+                                            if not (sep <' dist) then None
+                                            else
+                                                let tip-pt =
+                                                    if near-zero sep then target
+                                                    else
+                                                        let k = pt-of sep /. pt-of dist in
+                                                        let (tx, ty) = target in
+                                                        let (bx, by) = base-mid in
+                                                            (tx +' (bx -' tx) *' k, ty +' (by -' ty) *' k) in
+                                                    Some((side, on-side-point side box (mid -' half), on-side-point side box (mid +' half), base-mid, tip-pt))
+
+    %% Contour elements: a straight segment, or a cubic Bezier (two control points, end point).
+    type element =
+        | Line of point
+        | Curve of point * point * point
+
+    %% The unified outline, traversed counter-clockwise like `Gr.rectangle-round`, with the pointer
+    %% spliced into its side. Straight segments of zero length are dropped.
+    let contour r box ptr =
+        let ((x0, y0), (x1, y1)) = box in
+        let t = r *' 0.4 in
+        let corner c1 c2 p = if r >' 0pt then [Curve(c1, c2, p)] else [] in
+        let pointer-on side forward =
+            match ptr with
+                | Some((s, bs, be, _, tp)) ->
+                    (match (s, side) with
+                        | (North, North) -> if forward then [Line(bs); Line(tp); Line(be)] else [Line(be); Line(tp); Line(bs)]
+                        | (South, South) -> if forward then [Line(bs); Line(tp); Line(be)] else [Line(be); Line(tp); Line(bs)]
+                        | (East, East) -> if forward then [Line(bs); Line(tp); Line(be)] else [Line(be); Line(tp); Line(bs)]
+                        | (West, West) -> if forward then [Line(bs); Line(tp); Line(be)] else [Line(be); Line(tp); Line(bs)]
+                        | _ -> [])
+                | None -> [] in
+        let start = (x0, y0 +' r) in
+        let elements = List.concat [
+            corner (x0, y0 +' t) (x0 +' t, y0) (x0 +' r, y0);
+            pointer-on South true;
+            [Line((x1 -' r, y0))];
+            corner (x1 -' t, y0) (x1, y0 +' t) (x1, y0 +' r);
+            pointer-on East true;
+            [Line((x1, y1 -' r))];
+            corner (x1, y1 -' t) (x1 -' t, y1) (x1 -' r, y1);
+            pointer-on North false;
+            [Line((x0 +' r, y1))];
+            corner (x0 +' t, y1) (x0, y1 -' t) (x0, y1 -' r);
+            pointer-on West false;
+            [Line(start)];
+        ] in
+        %% drop zero-length straight segments
+        let (_, kept) =
+            List.fold-left (fun (current, acc) e -> (
+                match e with
+                    | Line(p) -> if same-point current p then (current, acc) else (p, e :: acc)
+                    | Curve(_, _, p) -> (p, e :: acc))) (start, []) elements in
+        %% the final segment back to the start is drawn by `close-with-line`
+        let kept =
+            match kept with
+                | (Line(p)) :: rest -> if same-point p start then rest else kept
+                | _ -> kept in
+        let pre =
+            List.fold-left (fun path e -> (
+                match e with
+                    | Line(p) -> path |> line-to p
+                    | Curve(c1, c2, p) -> path |> bezier-to c1 c2 p)) (start-path start) (List.reverse kept) in
+            pre |> close-with-line
+
+    let cross (ax, ay) (bx, by) = ax *. by -. ay *. bx
+
+    %% Distance along the ray (center, direction u) to its crossing with segment [a, b], if any.
+    let ray-segment (cx, cy) u (ax, ay) (bx, by) =
+        let d = (pt-of (bx -' ax), pt-of (by -' ay)) in
+        let wv = (pt-of (ax -' cx), pt-of (ay -' cy)) in
+        let denom = cross u d in
+            if float-lt (abs-float denom) 0.000000001 then None
+            else
+                let lambda = cross wv d /. denom in
+                let s = cross wv u /. denom in
+                    if float-lt lambda 0. || float-lt s (0. -. 0.000001) || float-lt 1.000001 s then None
+                    else Some(lambda)
+
+    let make shape target body =
+        match shape with
+            | Shape(radius, _, _, _, _) ->
+                let ((x0, y0), (x1, y1)) = Node.bounds body in
+                let box = ((x0, y0), (x1, y1)) in
+                let w = x1 -' x0 in
+                let h = y1 -' y0 in
+                let (mx, my) = ((x0 +' x1) *' 0.5, (y0 +' y1) *' 0.5) in
+                let r = max-length 0pt (min-length radius (min-length w h *' 0.5)) in
+                let plain = if r >' 0pt then Node.rounded-rectangle (mx, my) w h r else Node.rectangle (mx, my) w h in
+                let target-pt = PointSource.resolve target in
+                let ptr = pointer shape box (mx, my) target-pt in
+                let toward =
+                    let (tx, ty) = target-pt in
+                        if near-zero (tx -' mx) && near-zero (ty -' my) then (mx, my)
+                        else Node.anchor (Anchor.direction (atan2 (pt-of (ty -' my)) (pt-of (tx -' mx)) *. 180. /. math-pi)) plain in
+                let (bs, be, bm, tp) =
+                    match ptr with
+                        | Some((_, bs, be, bm, tp)) -> (bs, be, bm, tp)
+                        | None -> (toward, toward, toward, toward) in
+                let (outline, bbox) =
+                    match ptr with
+                        | None -> (Node.outline plain, ((x0, y0), (x1, y1)))
+                        | Some(_) ->
+                            let (tx, ty) = tp in
+                                ([contour r box ptr],
+                                    ((min-length x0 tx, min-length y0 ty), (max-length x1 tx, max-length y1 ty))) in
+                %% Outermost crossing of the ray with the complete outline: the body border point, or
+                %% a farther crossing with one of the pointer edges.
+                let border deg =
+                    let body-pt = Node.anchor (Anchor.direction deg) plain in
+                        match ptr with
+                            | None -> body-pt
+                            | Some((_, bs, be, _, tp)) ->
+                                let theta = deg *. math-pi /. 180. in
+                                let u = (cos theta, sin theta) in
+                                let farthest acc hit =
+                                    match hit with
+                                        | None -> acc
+                                        | Some(l) -> if float-lt acc l then l else acc in
+                                let body-dist = pt-of (distance (mx, my) body-pt) in
+                                let best = farthest (farthest body-dist (ray-segment (mx, my) u bs tp)) (ray-segment (mx, my) u tp be) in
+                                    if float-lt body-dist best then
+                                        (mx +' 1pt *' (best *. cos theta), my +' 1pt *' (best *. sin theta))
+                                    else body-pt in
+                let named = [
+                    (`body-south-west`, Node.anchor Anchor.south-west plain);
+                    (`body-south-east`, Node.anchor Anchor.south-east plain);
+                    (`body-north-west`, Node.anchor Anchor.north-west plain);
+                    (`body-north-east`, Node.anchor Anchor.north-east plain);
+                    (`body-west`, Node.anchor Anchor.west plain);
+                    (`body-east`, Node.anchor Anchor.east plain);
+                    (`body-south`, Node.anchor Anchor.south plain);
+                    (`body-north`, Node.anchor Anchor.north plain);
+                    (`body-center`, (mx, my));
+                    (`base-end`, be);
+                    (`base-start`, bs);
+                    (`base`, bm);
+                    (`tip`, tp);
+                ] in
+                    List.fold-left (fun node (name, pt) -> Node.with-anchor name pt node)
+                        (body |> Node.with-outline bbox outline |> Node.with-border border)
+                        named
+
+    let fit shape options content center target =
+        make shape target (Node.fit Node.rectangle options content center)
+
+    let body-bounds node =
+        let (x0, _) = Node.anchor body-west node in
+        let (x1, _) = Node.anchor body-east node in
+        let (_, y0) = Node.anchor body-south node in
+        let (_, y1) = Node.anchor body-north node in
+            Bounds.of-corners (x0, y0) (x1, y1)
+end

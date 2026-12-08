@@ -1,0 +1,139 @@
+@require: base/context
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/bounds
+@import: ../src/content
+@import: ../src/node
+@import: ../src/point-source
+@import: ../src/callout
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/scene
+
+let navy = Color.rgb 0.12 0.2 0.45
+let orange = Color.rgb 0.95 0.5 0.1
+let red = Color.rgb 0.8 0.2 0.2
+let blue = Color.rgb 0.2 0.4 0.8
+let gray = Color.gray 0.6
+let light-blue = Color.rgb 0.92 0.95 1.0
+let light-orange = Color.rgb 1.0 0.94 0.84
+let light-green = Color.rgb 0.9 0.97 0.9
+
+let frame = Style.make (Some(0.6pt, navy)) (Some light-blue)
+let warm = Style.make (Some(0.6pt, Color.black)) (Some light-orange)
+let pad = Node.padding 2mm 1.2mm
+
+let caption ctx pt it =
+    Node.text-block (Context.set-font-size 7pt ctx) pt [it] |> Drawable.of-node Style.none
+
+let box ctx it = Node.fit (Node.rounded 1.5mm) pad (Content.of-inline ctx it) (0cm, 0cm)
+
+%% Draws bounds as a dashed rectangle.
+let dashed color b =
+    match Bounds.corners b with
+        | None -> Drawable.group []
+        | Some((p, q)) -> Drawable.of-local-graphics [dashed-stroke 0.4pt (2pt, 1.5pt, 0pt) color (Gr.rectangle p q)]
+
+let dot color pt = Drawable.of-path (Style.fill-only color) (Gr.circle pt 0.55mm)
+let square color (x, y) = Drawable.of-path (Style.fill-only color) (Gr.rectangle (x -' 0.5mm, y -' 0.5mm) (x +' 0.5mm, y +' 0.5mm))
+
+%% (7, 8, 9, 10) Nodes positioned with `Node.next-to`; callout bodies positioned relative to
+%% them before the callouts are built; several callouts in one scene.
+let-inline ctx \pipeline =
+    let ctx = Context.set-font-size 9pt ctx in
+    let learner = box ctx {Learner} |> Node.align Anchor.west (0.4cm, 1.8cm) in
+    let teacher = box ctx {Teacher} |> Node.next-to Anchor.east 2.2cm learner in
+    let system = box ctx {System ${\mathcal{S}}} |> Node.next-to Anchor.east 2.2cm teacher in
+    let arrow a b = Drawable.of-edge Style.default (Edge.arrow [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]) in
+    %% 1. measure and build the body; 2. position it; 3-4. resolve the target and build the outline.
+    let query =
+        Node.fit Node.rectangle pad (Content.of-inline ctx {membership query}) (0cm, 0cm)
+            |> Node.next-to Anchor.north-east 6mm learner
+            |> Callout.make (Callout.rounded 1.5mm 3mm) (PointSource.anchor learner Anchor.north-east) in
+    let counterexample =
+        Node.fit Node.rectangle pad (Content.of-lines ctx {| counterexample | ${\sigma \in \mathcal{L}\paren{\mathcal{S}}} |}) (0cm, 0cm)
+            |> Node.next-to Anchor.south 7mm teacher
+            |> Callout.make (Callout.rounded 1.5mm 3mm) (PointSource.anchor teacher Anchor.south |> PointSource.shift-y (0pt -' 0.5mm)) in
+    let note =
+        Node.fit Node.rectangle pad (Content.of-inline (set-text-color Color.white ctx) {black box}) (0cm, 0cm)
+            |> Node.next-to Anchor.north 6mm system
+            |> Callout.make (Callout.rectangle 3mm |> Callout.with-separation 1mm) (PointSource.anchor system Anchor.north) in
+    let drawables = [
+        Drawable.of-node frame learner; Drawable.of-node frame teacher; Drawable.of-node frame system;
+        arrow learner teacher; arrow teacher system;
+        Drawable.of-node warm query;
+        Drawable.of-node (Style.make (Some(1pt, orange)) (Some Color.white)) counterexample;
+        Drawable.of-node (Style.make (Some(0.6pt, navy)) (Some navy)) note;
+    ] in
+    inline-graphics 12.5cm 3.8cm 0pt (Scene.render ctx drawables)
+
+%% Translation semantics: positioning the body before building the callout keeps the tip on its
+%% target; translating a completed callout moves the whole geometry, tip included.
+let-inline ctx \translation =
+    let ctx = Context.set-font-size 8pt ctx in
+    let target = Node.circle (1.5cm, 0.6cm) 2mm in
+    let shape = Callout.rounded 1.5mm 3mm in
+    let tip-source = PointSource.anchor target Anchor.north in
+    let body = Node.fit Node.rectangle pad (Content.of-inline ctx {body}) (1.5cm, 1.8cm) in
+    let built = Callout.make shape tip-source body in
+    let shifted-callout = built |> Node.shift 2.5cm 0cm in
+    let move = Node.shift 6cm 0cm in
+    let target2 = move target in
+    let positioned = Callout.make shape (PointSource.anchor target2 Anchor.north) (move body |> Node.shift 2.5cm 0cm) in
+    let drawables = [
+        Drawable.of-node (Style.fill-only orange) target;
+        Drawable.of-node warm built;
+        Drawable.of-node (Style.make (Some(0.5pt, gray)) None) shifted-callout;
+        caption ctx (4cm, 0.2cm) {Node.shift on the callout: the tip moves too};
+        Drawable.of-node (Style.fill-only orange) target2;
+        Drawable.of-node warm positioned;
+        caption ctx (9.2cm, 0.2cm) {Node.shift on the body, then make: the tip stays};
+    ] in
+    inline-graphics 12.5cm 2.8cm 0pt (Scene.render ctx drawables)
+
+%% (11) Anchors and bounding boxes of a callout: the complete outline versus the body alone.
+let-inline ctx \anchors =
+    let ctx = Context.set-font-size 9pt ctx in
+    let target = (8.4cm, 0.5cm) in
+    let c = Node.fit Node.rectangle (Node.padding 3mm 2mm) (Content.of-lines ctx {| callout with | an oblique pointer |}) (4cm, 2.6cm)
+        |> Callout.make (Callout.rounded 2mm 6mm |> Callout.on-side Callout.south |> Callout.at 0.6) (PointSource.point target) in
+    let other = box ctx {other node} |> Node.align Anchor.west (0.3cm, 0.6cm) in
+    let outline-anchors = [Anchor.north; Anchor.south; Anchor.east; Anchor.west; Anchor.north-east; Anchor.south-east; Anchor.south-west; Anchor.north-west] in
+    let body-anchors = [Callout.body-north; Callout.body-south; Callout.body-east; Callout.body-west;
+        Callout.body-north-east; Callout.body-south-east; Callout.body-south-west; Callout.body-north-west] in
+    let drawables = List.concat [
+        [Drawable.of-node frame other; Drawable.of-node warm c];
+        [dashed red (Drawable.local-bounds (Drawable.of-node Style.none c)); dashed blue (Callout.body-bounds c)];
+        List.map (fun a -> dot red (Node.anchor a c)) outline-anchors;
+        List.map (fun a -> square blue (Node.anchor a c)) body-anchors;
+        List.map (fun a -> dot (Color.rgb 0.1 0.6 0.2) (Node.anchor a c)) [Callout.tip; Callout.base; Callout.base-start; Callout.base-end];
+        [
+            Drawable.of-edge Style.default (Edge.arrow [Edge.anchor other Anchor.north; Edge.anchor c Callout.body-west]);
+            Drawable.of-edge (Style.stroke-only 0.5pt red) (Edge.arrow [Edge.point (9.6cm, 3.4cm); Edge.anchor c (Anchor.direction 0.)]);
+            caption ctx (10.6cm, 3.5cm) {direction 0 on the outline};
+            caption ctx (10.6cm, 1.6cm) {red: outline anchors, complete box};
+            caption ctx (10.6cm, 1.2cm) {blue: body anchors, body box};
+            caption ctx (10.6cm, 0.8cm) {green: tip, base, base ends};
+        ];
+    ] in
+    inline-graphics 12.5cm 4cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Callout positioning demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (7–10) Callouts pointing at anchors of nodes positioned with \code(`Node.next-to`);, with bodies positioned the same way before the callouts are built. }
+    +p { \pipeline; }
+    +p { Translation semantics. }
+    +p { \translation; }
+    +p { (11) Anchors and bounding boxes of a callout. }
+    +p { \anchors; }
+>

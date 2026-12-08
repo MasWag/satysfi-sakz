@@ -12,7 +12,9 @@ Core Concepts
 - `Anchor`: named positions of nodes and bounding boxes (compass, direction, relative, named).
 - `Content`: typeset, measured content (one or more lines) for content-sized nodes.
 - `Node`: style-free geometry: rectangles, rounded rectangles, circles, ellipses, text blocks,
-  content-sized nodes (`Node.fit`), and custom shapes (`Node.custom`).
+  content-sized nodes (`Node.fit`), and custom shapes (`Node.custom`, `Node.with-outline`); `Node.outline`
+  exposes the outline paths.
+- `Callout`: speech bubbles: content-sized bodies with a pointer towards a point source, as one contour.
 - `PointSource`: symbolic positions (points, node anchors, shifts) resolved to coordinates.
 - `Edge`: connectors built from point sources, including lines, arrows, double lines, and double arrows.
 - `Bounds`: possibly empty axis-aligned bounding boxes.
@@ -204,16 +206,129 @@ Positioning comes at two levels with the same semantics (both use `Bounds.align-
   raw graphics) by their bounds. They move only the rendering; a node wrapped in a drawable keeps
   its original anchors, so position nodes with the `Node` functions before wrapping them.
 
-### Towards callouts
+Callouts
+--------
 
-A callout can be built from these pieces without new primitives: measure its text with
-`Content.size` (or let `Node.fit` do it), resolve the pointer target with `PointSource.resolve`, and
-pass `Node.fit` a custom shape closure that builds the body-plus-pointer outline from the outer size
-and the captured target point, exposing the pointer tip with `Node.with-anchor`. Targets can be
-positioned compositionally with the `Node` positioning functions, and their anchors follow. Note
-that a pointer built from a captured target is part of the final geometry: translating the finished
-callout would move the pointer away from its target, so a callout should position its *body* first
-(e.g. with `Node.next-to` on a frame) and then build its outline towards the resolved target.
+`Callout` draws speech bubbles: a content-sized rectangular or rounded body with a triangular pointer
+towards a target, as **one closed contour** (no inner border where the pointer meets the body). A
+completed callout is an ordinary `Node.t`. A complete document (compile it from the repository root):
+
+```
+@require: base/context
+@require: gr
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/content
+@import: ../src/node
+@import: ../src/point-source
+@import: ../src/callout
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/scene
+
+let-inline ctx \annotated =
+    let pad = Node.padding 2mm 1mm in
+    let frame = Style.make (Some(0.5pt, Color.black)) (Some(Color.gray 0.92)) in
+    let learner = Node.fit Node.rectangle pad (Content.of-inline ctx {Learner}) (1.2cm, 0.8cm) in
+    %% A compositionally positioned node: its anchors follow it.
+    let teacher = Node.fit Node.rectangle pad (Content.of-inline ctx {Teacher}) (0cm, 0cm)
+        |> Node.next-to Anchor.east 2cm learner in
+    %% 1. measure the content and build the body; 2. position the body;
+    %% 3. resolve the target and build the unified outline.
+    let note =
+        Node.fit Node.rectangle pad (Content.of-inline (set-text-color Color.white ctx) {counterexample}) (0cm, 0cm)
+            |> Node.next-to Anchor.north-east 6mm teacher
+            |> Callout.make (Callout.rounded 1.5mm 3mm) (PointSource.anchor teacher Anchor.north-east |> PointSource.shift-y 0.5mm) in
+    let drawables = [
+        Drawable.of-node frame learner;
+        Drawable.of-node frame teacher;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor learner Anchor.east; Edge.anchor teacher Anchor.west]);
+        Drawable.of-node (Style.make None (Some(Color.rgb 0.12 0.2 0.45))) note;
+    ] in
+    inline-graphics 9cm 2.2cm 0pt (Scene.render ctx drawables)
+in
+
+StdJa.document (| title = {SakZ}; author = {}; show-title = false; show-toc = false; |) '<
+    +p { \annotated; }
+>
+```
+
+### Construction order
+
+A callout has two independent positions: its body and its target. Build it in this order:
+
+1. measure the content and build the body as an ordinary node (`Node.fit Node.rectangle pad content c`);
+2. position the body with `Node.shift`, `Node.align`, or `Node.next-to` (e.g. relative to the node it
+   will point at);
+3. `Callout.make shape target body` resolves the target (any `PointSource.t`: a point, an anchor of
+   another, possibly positioned, node, or a shifted source) and replaces the body's outline by the
+   body-and-pointer contour.
+
+`Callout.fit shape padding content center target` does steps 1 and 3 at once for a body at a fixed
+point. Only the bounding box and the content of the body are used; the corner radius comes from the
+shape. Targets are resolved in the same local coordinates as the body, and the scene origin is
+applied once, at rendering.
+
+Translating a *completed* callout (`Node.shift`, `Node.align`, `Node.next-to`, or `Drawable` moves)
+translates its whole geometry, pointer tip included. To keep the tip on its target, position the
+body and call `Callout.make` afterwards.
+
+### Shapes and pointer placement
+
+```
+Callout.rectangle base-width                      %% sharp corners
+Callout.rounded radius base-width                 %% rounded corners
+    |> Callout.on-side Callout.south              %% explicit side (default: automatic)
+    |> Callout.at 0.3                             %% base midpoint at 30% of the side (default: automatic)
+    |> Callout.with-separation 1mm                %% stop the tip 1mm short of the target
+```
+
+- **Automatic side:** the side through which the ray from the body center towards the target leaves
+  the body box (ties go to north/south). **Automatic position:** where that ray crosses the side.
+- **Explicit position** `at f`: the fraction `f` of the side, measured from its west end (north and
+  south sides) or its south end (east and west sides). Combine with `on-side` for full control;
+  pointers towards targets that are not in front of the base are oblique.
+- The base lies on the **straight part** of the side, between the corner arcs. A base wider than that
+  part is narrowed to it; then the base is moved along the side so that it does not overlap a corner.
+- The tip is the target, or with `with-separation d` the point `d` short of it on the segment from
+  the base midpoint (negative separations count as 0).
+
+The pointer triangle lies strictly beyond its side line and the body on or behind it, so the contour
+never intersects itself and contains no doubled-back or zero-length edges. **No pointer** is drawn,
+and the outline is the plain body (identical to `Gr.rectangle` or `Gr.rectangle-round`), when:
+
+- the target is not more than 0.001pt beyond the line of the chosen side, in particular when it lies
+  inside or on the body box (also in the corner squares outside a rounded corner), or when an explicit
+  side faces away from the target;
+- the base width is 0 or negative, or the chosen side has no straight part (the round end of a pill);
+- the separation is not smaller than the distance from the base midpoint to the target;
+- the body has zero width or height.
+
+In these cases the pointer anchors below all denote the point of the body boundary towards the
+target. Targets very close to the body give a flat pointer.
+
+### Anchors and bounds
+
+| Anchor | Meaning on a completed callout |
+| --- | --- |
+| `Anchor.center` | the body's reference point (the body center) |
+| compass, `Anchor.direction` | on the **complete outline**; a ray from the center may cross a concave outline several times, and the **outermost** crossing is used. Compass anchors aim at the complete bounding box, so with a pointer reaching beyond the body's extent they can be oblique |
+| `Anchor.relative` | on the complete bounding box |
+| `Callout.tip`, `Callout.base` | the pointer tip and the midpoint of its base |
+| `Callout.base-start`, `Callout.base-end` | the base ends, ordered like `Callout.at` |
+| `Callout.body-center`, `Callout.body-north`, ..., `Callout.body-south-west` | the body alone, ignoring the pointer (on the rounded body boundary) |
+
+The callout's bounding box (`Node.bounds`, and its layout bounds as a drawable) is the union of the
+body box and the tip, which contains the whole outline; `Callout.body-bounds node` gives the body box
+alone. Both follow translations. As elsewhere, stroke thickness is not included.
+
+`Node.outline node` returns the outline paths of any node (for a callout, its single unified contour),
+e.g. to draw the same contour again as a shadow or highlight without reconstructing the geometry, and
+`Node.with-outline` replaces the outline and bounding box of a node while keeping its content.
+
+Callouts support rectangular and rounded-rectangular bodies only.
 
 Paths
 -----
@@ -336,6 +451,7 @@ Edge cases and limitations
   centered at the given point that contains the text (including depth), so edges attached to its
   north/south/east/west anchors end at the text's actual extent. `Anchor.fold` is deprecated; it
   only distinguishes the five original anchors.
+- Compatibility (callouts): additions only: the `Callout` module, `Node.outline`, and `Node.with-outline`.
 - Compatibility (arrows): existing APIs are unchanged. The default open arrowhead is drawn as one joined stroke
   whose tip lands exactly on the end point; previously its mitre overshot the end point by the stroke
   thickness (0.5pt with `Style.default`). Repeated points in edges are now ignored instead of producing

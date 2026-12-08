@@ -1,0 +1,179 @@
+@require: base/context
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/content
+@import: ../src/node
+@import: ../src/point-source
+@import: ../src/callout
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/scene
+
+let-math \system = ${\mathcal{S}}
+let-math \trace = ${\sigma}
+
+let navy = Color.rgb 0.12 0.2 0.45
+let orange = Color.rgb 0.95 0.5 0.1
+let red = Color.rgb 0.8 0.2 0.2
+let blue = Color.rgb 0.2 0.4 0.8
+let light-blue = Color.rgb 0.92 0.95 1.0
+let light-orange = Color.rgb 1.0 0.94 0.84
+let light-green = Color.rgb 0.9 0.97 0.9
+
+let frame = Style.make (Some(0.6pt, Color.black)) (Some light-blue)
+let warm = Style.make (Some(0.6pt, Color.black)) (Some light-orange)
+let pad = Node.padding 2mm 1.2mm
+
+let caption ctx pt it =
+    Node.text-block (Context.set-font-size 7pt ctx) pt [it] |> Drawable.of-node Style.none
+
+let dot color pt = Drawable.of-path (Style.fill-only color) (Gr.circle pt 0.6mm)
+
+%% A content-sized body at a point (to be turned into a callout).
+let body ctx it center = Node.fit Node.rectangle pad (Content.of-inline ctx it) center
+
+%% (1) A rectangular callout with text, and (2) a rounded callout with Japanese and math.
+let-inline ctx \basic =
+    let ctx = Context.set-font-size 9pt ctx in
+    let target = (1.2cm, 0.6cm) in
+    let plain = Callout.make (Callout.rectangle 3mm) (PointSource.point target) (body ctx {A rectangular callout} (2.6cm, 2.2cm)) in
+    let ja-target = Node.circle (11.2cm, 0.8cm) 2.5mm in
+    let ja =
+        Callout.fit (Callout.rounded 2mm 4mm) (Node.padding 2.5mm 1.5mm)
+            (Content.of-lines ctx {| システム ${\system} の振る舞い | ${\system\paren{\trace} \neq \mathcal{M}\paren{\trace}} を満たす反例 ${\trace} |})
+            (7.6cm, 2.2cm) (PointSource.anchor ja-target Anchor.west) in
+    let drawables = [
+        Drawable.of-node frame plain; dot red target;
+        Drawable.of-node (Style.fill-only orange) ja-target;
+        Drawable.of-node warm ja;
+    ] in
+    inline-graphics 12.5cm 3.2cm 0pt (Scene.render ctx drawables)
+
+%% (3) Pointers from each of the four sides, towards the anchors of a central node.
+let-inline ctx \four-sides =
+    let ctx = Context.set-font-size 8pt ctx in
+    let hub = Node.fit (Node.rounded 1.5mm) pad (Content.of-inline ctx {target node}) (6cm, 2cm) in
+    let around which gap it anchor =
+        let b = Node.fit Node.rectangle (Node.padding 2mm 2mm) (Content.of-inline ctx it) (0cm, 0cm) |> Node.next-to which gap hub in
+            Callout.make (Callout.rounded 1mm 3mm) (PointSource.anchor hub anchor) b in
+    let callouts = [
+        around Anchor.north 7mm {from the south side} Anchor.north;
+        around Anchor.south 7mm {from the north side} Anchor.south;
+        around Anchor.east 1cm {from the west side} Anchor.east;
+        around Anchor.west 1cm {from the east side} Anchor.west;
+    ] in
+        inline-graphics 12cm 4cm 0pt
+            (Scene.render ctx (Drawable.of-node (Style.make (Some(0.6pt, navy)) (Some light-green)) hub :: List.map (Drawable.of-node frame) callouts))
+
+%% (5) Automatic placement: the side is where the ray from the body center towards the target
+%% leaves the body box, and the base is centered where that ray crosses the side.
+let-inline ctx \automatic =
+    let ctx = Context.set-font-size 8pt ctx in
+    let cell i offset =
+        let c = (1.3cm +' 2.5cm *' float i, 1.6cm) in
+        let (cx, cy) = c in
+        let (dx, dy) = offset in
+        let p = (cx +' dx, cy +' dy) in
+        let n = Callout.make (Callout.rounded 1.5mm 3mm) (PointSource.point p)
+            (Node.fit Node.rectangle (Node.padding 2mm 2mm) (Content.of-inline ctx {automatic}) c) in
+            [Drawable.of-node frame n; dot red p] in
+    inline-graphics 12.5cm 3.2cm 0pt (Scene.render ctx (List.concat [
+        cell 0 (0cm -' 0.4cm, 1.3cm);
+        cell 1 (1.1cm, 1.1cm);
+        cell 2 (1.3cm, 0cm -' 0.3cm);
+        cell 3 (0.9cm, 0cm -' 1.4cm);
+        cell 4 (0cm -' 1.2cm, 0cm -' 1.3cm);
+    ]))
+
+%% (4) Oblique pointers and (6) explicit placement: the side, the position of the base along
+%% it (a fraction of the side), and a separation from the target.
+let-inline ctx \explicit =
+    let ctx = Context.set-font-size 8pt ctx in
+    let target = (6.2cm, 2.2cm) in
+    let explicit it shape c =
+        Callout.make shape (PointSource.point target) (Node.fit Node.rectangle pad (Content.of-lines ctx it) c) in
+    let callouts = [
+        explicit {| east side, at 0.8 |} (Callout.rectangle 3mm |> Callout.on-side Callout.east |> Callout.at 0.8) (2cm, 3.6cm);
+        explicit {| south side, at 0.1 |} (Callout.rectangle 3mm |> Callout.on-side Callout.south |> Callout.at 0.1) (5.6cm, 3.9cm);
+        explicit {| west side, at 0.2 |} (Callout.rectangle 3mm |> Callout.on-side Callout.west |> Callout.at 0.2) (10cm, 3.6cm);
+        explicit {| north side, at 0.9 |} (Callout.rectangle 3mm |> Callout.on-side Callout.north |> Callout.at 0.9) (2cm, 0.7cm);
+        explicit {| north side, | separation 1.5mm |} (Callout.rounded 1.5mm 3mm |> Callout.on-side Callout.north |> Callout.with-separation 1.5mm) (6.6cm, 0.6cm);
+        explicit {| oblique, from the | west side at 0.9 |} (Callout.rounded 1.5mm 4mm |> Callout.on-side Callout.west |> Callout.at 0.9) (10.5cm, 1cm);
+    ] in
+        inline-graphics 12.5cm 4.4cm 0pt (Scene.render ctx (List.append (List.map (Drawable.of-node warm) callouts) [dot red target]))
+
+%% (12) Degenerate and problematic configurations.
+let-inline ctx \degenerate =
+    let ctx = Context.set-font-size 7.5pt ctx in
+    let cell i it shape target-offset =
+        let c = (1.1cm +' 2.15cm *' float i, 1.6cm) in
+        let (cx, cy) = c in
+        let (dx, dy) = target-offset in
+        let target = (cx +' dx, cy +' dy) in
+        let n = Callout.make shape (PointSource.point target) (Node.fit Node.rectangle pad (Content.of-lines ctx it) c) in
+            [Drawable.of-node warm n; dot red target] in
+    let drawables = List.concat [
+        cell 0 {| oversized | base, clamped |} (Callout.rounded 2mm 3cm) (0cm, 1.2cm);
+        cell 1 {| near a | corner |} (Callout.rounded 2mm 3mm) (1cm, 0.75cm);
+        cell 2 {| target | inside: none |} (Callout.rectangle 3mm) (3mm, 1mm);
+        cell 3 {| wrong side: | none |} (Callout.rectangle 3mm |> Callout.on-side Callout.north) (0cm, 0cm -' 1.1cm);
+        cell 4 {| zero width: | none |} (Callout.rectangle 0pt) (0cm, 1.1cm);
+        cell 5 {| pill: no | straight side |} (Callout.rounded 1cm 3mm) (1.6cm, 0cm);
+        [caption ctx (6.5cm, 0.1cm) {red dots: the targets. Without a valid pointer, the plain body is drawn}];
+    ] in
+    inline-graphics 13cm 3cm 0pt (Scene.render ctx drawables)
+
+%% Presentation-style annotations: a navy callout with white text and a white callout with a
+%% colored border, pointing at graphical objects below and beside them.
+let-inline ctx \presentation =
+    let ctx = Context.set-font-size 9pt ctx in
+    let bar i h = Node.rectangle (1.2cm +' 0.9cm *' float i, 0.3cm +' h *' 0.5) 0.6cm h in
+    let bars = List.mapi bar [0.8cm; 1.4cm; 1.1cm; 2.1cm; 1.6cm] in
+    let peak = List.nth 3 bars in
+    let peak = match peak with Some(n) -> n | None -> bar 0 0cm in
+    let white-ctx = set-text-color Color.white ctx in
+    let note =
+        Node.fit Node.rectangle (Node.padding 2.5mm 1.5mm) (Content.of-inline white-ctx {peak at step 4}) (0cm, 0cm)
+            |> Node.next-to Anchor.north 7mm peak in
+    let note = Callout.make (Callout.rounded 1.5mm 3.5mm) (PointSource.anchor peak Anchor.north |> PointSource.shift-y 1mm) note in
+    let model = Node.fit (Node.rounded 1.5mm) pad (Content.of-inline ctx {model ${\mathcal{M}}}) (9.5cm, 1cm) in
+    let remark =
+        Node.fit Node.rectangle (Node.padding 2.5mm 1.5mm) (Content.of-lines ctx {| learned with | 12 queries |}) (0cm, 0cm)
+            |> Node.next-to Anchor.east 1.2cm model in
+    let remark = Callout.make (Callout.rounded 1.5mm 3mm |> Callout.with-separation 1mm) (PointSource.anchor model Anchor.east) remark in
+    let drawables = List.concat [
+        List.map (Drawable.of-node (Style.fill-only (Color.rgb 0.55 0.65 0.85))) bars;
+        [
+            Drawable.of-path (Style.stroke-only 0.5pt Color.black) (Gr.line (0.6cm, 0.3cm) (5.3cm, 0.3cm));
+            Drawable.of-node (Style.make (Some(0.6pt, navy)) (Some navy)) note;
+            Drawable.of-node (Style.make (Some(0.6pt, navy)) (Some light-blue)) model;
+            Drawable.of-node (Style.make (Some(1pt, orange)) (Some Color.white)) remark;
+        ];
+    ] in
+    inline-graphics 13cm 3.6cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Callout demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (1, 2) A rectangular callout pointing at a point and a rounded callout with Japanese text and formulas pointing at an anchor. }
+    +p { \basic; }
+    +p { (3) Pointers from each of the four sides. The bodies are placed with \code(`Node.next-to`); before the callouts are built. }
+    +p { \four-sides; }
+    +p { (5) Automatic placement. }
+    +p { \automatic; }
+    +p { (4, 6) Explicit placement and oblique pointers, all towards the red dot. }
+    +p { \explicit; }
+    +p { (12) Degenerate and problematic configurations. }
+    +p { \degenerate; }
+    +p { Presentation-style annotations. }
+    +p { \presentation; }
+>

@@ -11,6 +11,7 @@
 @import: ../src/content
 @import: ../src/node
 @import: ../src/point-source
+@import: ../src/callout
 @import: ../src/edge
 @import: ../src/shape
 @import: ../src/drawable
@@ -382,7 +383,143 @@ let results = [
             near-box (graphics-bbox (Drawable.render d origin)) ((6cm, 7cm), (7cm, 8cm)));
 ]
 
-let passed = List.fold-left (fun acc n -> acc + n) 0 results
+%% Callouts. The body is a 4cm x 2cm rectangle centered at the origin:
+%% box ((-2cm, -1cm), (2cm, 1cm)).
+let body = Node.rectangle (0cm, 0cm) 4cm 2cm
+let a name node = Node.anchor name node
+let body-box = ((0cm -' 2cm, 0cm -' 1cm), (2cm, 1cm))
+let pt-of p = PointSource.point p
+let no-pointer node expected =
+    near-point (a Callout.tip node) expected && near-point (a Callout.base node) expected
+    && near-point (a Callout.base-start node) expected && near-point (a Callout.base-end node) expected
+    && near-box (Node.bounds node) body-box
+    && (match Node.outline node with
+        | [p] -> near-box (get-path-bbox p) body-box
+        | _ -> false)
+%% The outline is a single path whose extent is the node's bounding box.
+let single-outline node =
+    match Node.outline node with
+        | [p] -> near-box (get-path-bbox p) (Node.bounds node)
+        | _ -> false
+
+let callout-results = [
+    check `callout: tip at an explicit point, base centered on the north side`
+        (let c = Callout.make (Callout.rectangle 4mm) (pt-of (0cm, 3cm)) body in
+            near-point (a Callout.tip c) (0cm, 3cm)
+            && near-point (a Callout.base-start c) (0cm -' 2mm, 1cm) && near-point (a Callout.base-end c) (2mm, 1cm)
+            && near-point (a Callout.base c) (0cm, 1cm)
+            && near-box (Node.bounds c) ((0cm -' 2cm, 0cm -' 1cm), (2cm, 3cm))
+            && near-point (Node.center c) (0cm, 0cm)
+            && single-outline c);
+    check `callout: tip at a shifted anchor of another node; automatic east side`
+        (let other = Node.rectangle (6cm, 0cm) 1cm 1cm in
+        let c = Callout.make (Callout.rectangle 4mm) (PointSource.anchor other Anchor.west |> PointSource.shift-y 1mm) body in
+        let y = 1mm *' (2. /. 5.5) in
+            near-point (a Callout.tip c) (5.5cm, 1mm)
+            && near-point (a Callout.base-start c) (2cm, y -' 2mm) && near-point (a Callout.base-end c) (2cm, y +' 2mm)
+            && single-outline c);
+    check `callout: tip at an anchor of a node positioned with Node.next-to`
+        (let other = Node.rectangle (7cm, 7cm) 1cm 1cm |> Node.next-to Anchor.south 1cm body in
+        let c = Callout.make (Callout.rounded 2mm 4mm) (PointSource.anchor other Anchor.north) body in
+            near-point (a Callout.tip c) (0cm, 0cm -' 2cm)
+            && near-point (a Callout.base c) (0cm, 0cm -' 1cm)
+            && near-box (Node.bounds c) ((0cm -' 2cm, 0cm -' 2cm), (2cm, 1cm)));
+    check `callout: the body is positioned before the outline is built`
+        (let target = Node.rectangle (0cm, 0cm) 1cm 1cm in
+        let positioned = Node.rectangle (9cm, 9cm) 2cm 1cm |> Node.next-to Anchor.north-east 5mm target in
+        let c = Callout.make (Callout.rectangle 3mm) (PointSource.anchor target Anchor.north-east) positioned in
+            near-point (a Callout.tip c) (0.5cm, 0.5cm)
+            && near-box (Node.bounds c) ((0.5cm, 0.5cm), (3cm, 2cm))
+            && near-point (a Callout.body-south-west c) (1cm, 1cm));
+    check `callout: automatic side selection for all four sides`
+        (let side-y c = let (_, y) = a Callout.base c in y in
+        let side-x c = let (x, _) = a Callout.base c in x in
+        let mk p = Callout.make (Callout.rectangle 2mm) (pt-of p) body in
+            near (side-y (mk (0.5cm, 4cm))) 1cm && near (side-y (mk (0cm -' 1cm, 0cm -' 3cm))) (0cm -' 1cm)
+            && near (side-x (mk (5cm, 0.5cm))) 2cm && near (side-x (mk (0cm -' 5cm, 1.5cm))) (0cm -' 2cm)
+            %% the diagonal of the box goes to north/south
+            && near (side-y (mk (4cm, 2cm))) 1cm);
+    check `callout: too wide bases are narrowed to the straight part of the side`
+        (let c = Callout.make (Callout.rounded 3mm 10cm) (pt-of (0cm, 3cm)) body in
+            near-point (a Callout.base-start c) (0cm -' 1.7cm, 1cm) && near-point (a Callout.base-end c) (1.7cm, 1cm)
+            && single-outline c);
+    check `callout: bases near a corner are moved off the corner arc`
+        (let c = Callout.make (Callout.rounded 3mm 4mm) (pt-of (2.5cm, 1.6cm)) body in
+            near-point (a Callout.base-start c) (1.3cm, 1cm) && near-point (a Callout.base-end c) (1.7cm, 1cm)
+            && near-point (a Callout.tip c) (2.5cm, 1.6cm));
+    check `callout: explicit side and position give an oblique pointer`
+        (let c = Callout.make (Callout.rectangle 4mm |> Callout.on-side Callout.south |> Callout.at 0.25) (pt-of (3cm, 0cm -' 3cm)) body in
+            near-point (a Callout.base-start c) (0cm -' 1.2cm, 0cm -' 1cm)
+            && near-point (a Callout.base-end c) (0cm -' 0.8cm, 0cm -' 1cm)
+            && near-point (a Callout.tip c) (3cm, 0cm -' 3cm)
+            && near-box (Node.bounds c) ((0cm -' 2cm, 0cm -' 3cm), (3cm, 1cm))
+            && single-outline c);
+    check `callout: direction anchors give the outermost crossing of the outline`
+        (let c = Callout.make (Callout.rectangle 4mm |> Callout.on-side Callout.south |> Callout.at 0.25) (pt-of (3cm, 0cm -' 3cm)) body in
+            near-point (a (Anchor.direction (0. -. 45.)) c) (3cm, 0cm -' 3cm)
+            && near-point (a (Anchor.direction 135.) c) (0cm -' 1cm, 1cm)
+            %% straight down: the ray leaves the body at (0, -1cm), passes through the oblique
+            %% pointer, and the outermost crossing is on its west edge
+            && near-point (a (Anchor.direction 270.) c) (0cm, 0cm -' 1cm -' 2cm *' (1.2 /. 4.2))
+            %% east: no pointer on the way
+            && near-point (a (Anchor.direction 0.) c) (2cm, 0cm));
+    check `callout: body anchors and body bounds ignore the pointer`
+        (let c = Callout.make (Callout.rectangle 4mm) (pt-of (0cm, 3cm)) body in
+            near-point (a Callout.body-north c) (0cm, 1cm) && near-point (a Anchor.north c) (0cm, 3cm)
+            && near-point (a Callout.body-north-east c) (2cm, 1cm) && near-point (a Callout.body-center c) (0cm, 0cm)
+            && near-bounds (Callout.body-bounds c) body-box);
+    check `callout: separation stops the tip short of the target`
+        (let c = Callout.make (Callout.rectangle 4mm |> Callout.with-separation 5mm) (pt-of (0cm, 3cm)) body in
+        let far = Callout.make (Callout.rectangle 4mm |> Callout.with-separation 3cm) (pt-of (0cm, 3cm)) body in
+        let neg = Callout.make (Callout.rectangle 4mm |> Callout.with-separation (0pt -' 1cm)) (pt-of (0cm, 3cm)) body in
+            near-point (a Callout.tip c) (0cm, 2.5cm) && no-pointer far (0cm, 1cm)
+            && near-point (a Callout.tip neg) (0cm, 3cm));
+    check `callout: targets inside or on the body draw no pointer`
+        (no-pointer (Callout.make (Callout.rectangle 4mm) (pt-of (0.5cm, 0.2cm)) body) (2cm, 0.8cm)
+        && no-pointer (Callout.make (Callout.rectangle 4mm) (pt-of (0cm, 1cm)) body) (0cm, 1cm)
+        && no-pointer (Callout.make (Callout.rectangle 4mm) (pt-of (0cm, 0cm)) body) (0cm, 0cm));
+    check `callout: an explicit side the target is not beyond draws no pointer`
+        (no-pointer (Callout.make (Callout.rectangle 4mm |> Callout.on-side Callout.north) (pt-of (0cm, 0cm -' 3cm)) body) (0cm, 0cm -' 1cm)
+        && no-pointer (Callout.make (Callout.rectangle 4mm |> Callout.on-side Callout.east) (pt-of (2cm, 3cm)) body) (0.6667cm, 1cm));
+    check `callout: zero and negative widths, and sides without a straight part, draw no pointer`
+        (no-pointer (Callout.make (Callout.rectangle 0pt) (pt-of (0cm, 3cm)) body) (0cm, 1cm)
+        && no-pointer (Callout.make (Callout.rectangle (0pt -' 4mm)) (pt-of (0cm, 3cm)) body) (0cm, 1cm)
+        %% a pill: the east side is a half circle
+        && no-pointer (Callout.make (Callout.rounded 1cm 4mm) (pt-of (5cm, 0cm)) body) (2cm, 0cm));
+    check `callout: a degenerate body draws no pointer`
+        (let flat = Node.rectangle (0cm, 0cm) 0cm 1cm in
+        let c = Callout.make (Callout.rectangle 4mm) (pt-of (3cm, 0cm)) flat in
+            near-box (Node.bounds c) ((0cm, 0cm -' 0.5cm), (0cm, 0.5cm)) && near-point (a Callout.tip c) (0cm, 0cm));
+    check `callout: translation moves outline, bounds, and anchors together`
+        (let c = Callout.make (Callout.rounded 2mm 4mm) (pt-of (5cm, 0.5cm)) body in
+        let m = Node.shift 1cm 2cm c in
+        let mv (x, y) = (x +' 1cm, y +' 2cm) in
+        let ((x0, y0), (x1, y1)) = Node.bounds c in
+            near-point (a Callout.tip m) (mv (a Callout.tip c))
+            && near-point (a Callout.base-start m) (mv (a Callout.base-start c))
+            && near-point (a (Anchor.direction 30.) m) (mv (a (Anchor.direction 30.) c))
+            && near-box (Node.bounds m) (mv (x0, y0), mv (x1, y1))
+            && near-bounds (Callout.body-bounds m) (mv (0cm -' 2cm, 0cm -' 1cm), mv (2cm, 1cm))
+            && single-outline m);
+    check `callout: rendering at an origin translates once`
+        (let c = Callout.make (Callout.rounded 2mm 4mm) (pt-of (5cm, 0.5cm)) body in
+        let ((x0, y0), (x1, y1)) = Node.bounds c in
+            near-box (graphics-bbox (Node.render thin c (1cm, 2cm))) ((x0 +' 1cm, y0 +' 2cm), (x1 +' 1cm, y1 +' 2cm))
+            && near-bounds (Drawable.bounds (Drawable.of-node thin c) (1cm, 2cm)) ((x0 +' 1cm, y0 +' 2cm), (x1 +' 1cm, y1 +' 2cm)));
+    check `callout: bases always lie on the straight part of their side`
+        (let r = 3mm in
+        let ok c =
+            let (sx, sy) = a Callout.base-start c in
+            let (ex, ey) = a Callout.base-end c in
+                (near sy ey && (near sy 1cm || near sy (0cm -' 1cm))
+                    && at-most (0cm -' 2cm +' r) sx && at-most sx ex && at-most ex (2cm -' r))
+                || (near sx ex && (near sx 2cm || near sx (0cm -' 2cm))
+                    && at-most (0cm -' 1cm +' r) sy && at-most sy ey && at-most ey (1cm -' r)) in
+            List.fold-left (fun acc p -> acc && ok (Callout.make (Callout.rounded r 8mm) (pt-of p) body)) true
+                [(0cm, 3cm); (2.1cm, 1.1cm); (0cm -' 2.1cm, 0cm -' 1.05cm); (5cm, 0cm -' 0.9cm); (0cm -' 3cm, 0.95cm); (1cm, 0cm -' 9cm)]);
+]
+
+let passed = List.fold-left (fun acc n -> acc + n) 0 (List.append results callout-results)
 
 let-inline ctx \passed-count = read-inline ctx (embed-string (arabic passed))
 
@@ -460,6 +597,19 @@ let-inline ctx \context-checks =
                 && at-most x0 a0 && at-most y0 b0 && at-most a1 x1 && at-most b1 y1
                 && (near x0 a0 || near x1 a1) && (near y0 b0 || near y1 b1)
                 && near-point (Node.anchor Anchor.west t) (x0, 1cm));
+        check `callout: the body is the measured content plus padding, and holds the content`
+            (let c = Content.of-lines ctx {| Callout | body gy |} in
+            let (w, h) = Content.size c in
+            let n = Callout.fit (Callout.rounded 1mm 3mm) pad c (1cm, 1cm) (PointSource.point (1cm, 3cm)) in
+            let body-box = ((1cm -' w *' 0.5 -' 2mm, 1cm -' h *' 0.5 -' 1mm), (1cm +' w *' 0.5 +' 2mm, 1cm +' h *' 0.5 +' 1mm)) in
+            let ((a0, b0), (a1, b1)) = rendered-box n in
+            let ((x0, y0), (x1, y1)) = body-box in
+                near-bounds (Callout.body-bounds n) body-box
+                && near-point (Node.anchor Callout.tip n) (1cm, 3cm)
+                && at-most x0 a0 && at-most y0 b0 && at-most a1 x1 && at-most b1 y1);
+        check `callout: minimum body sizes apply`
+            (let n = Callout.fit (Callout.rectangle 3mm) (pad |> Node.with-min-size 3cm 2cm) (Content.of-inline ctx {x}) (0cm, 0cm) (PointSource.point (0cm, 3cm)) in
+                near (Bounds.width (Callout.body-bounds n)) 3cm && near (Bounds.height (Callout.body-bounds n)) 2cm);
         check `bounds: a node drawable has the node's layout bounds`
             (let n = Node.fit (Node.rounded 1mm) pad (Content.of-inline ctx {node}) (1cm, 1cm) in
                 near-bounds (Drawable.local-bounds (Drawable.of-node Style.none n)) (Node.bounds n));
