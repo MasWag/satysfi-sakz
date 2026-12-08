@@ -24,16 +24,23 @@
 %% call `make` afterwards.
 %%
 %% Only the bounding box and the content of `body` are used: its outline is replaced, and the
-%% corner radius is the one of the callout shape. The body's reference point should be the
-%% center of its bounding box (true for all built-in shapes and for `Node.fit`).
+%% corner radius is the one of the callout shape.
+%% Precondition: the body's reference point (`Node.center`) must be the center of its bounding box
+%% (within 0.001pt); `make` aborts otherwise. This holds for the built-in shapes (`rectangle`,
+%% `rounded-rectangle`, `circle`, `ellipse`, `text-block`) and for `Node.fit` with a shape that
+%% centers its bounding box at the given center (e.g. `Node.rectangle`, `Node.rounded r`), but not
+%% necessarily for custom nodes or custom `fit` shapes.
 %%
 %% Coordinates: the target is resolved with `PointSource.resolve`, in the same local coordinates
 %% as the body; the scene origin is applied once, when the node is rendered.
 %%
 %% Pointer geometry. Let the body box have width w and height h, and corner radius r (clamped to
 %% [0, min(w, h) / 2], as in `Node.rounded-rectangle`).
-%% - Side: explicit (`on-side`) or automatic: the side through which the ray from the body
-%%   center towards the target leaves the body box (ties go to north/south).
+%% - Side: explicit (`on-side`) or automatic. Automatic placement tries the side through which
+%%   the ray from the body center towards the target leaves the body box (ties go to
+%%   north/south), then the adjacent side towards the target on the other axis, and takes the
+%%   first *feasible* one: a side with a straight part, beyond whose line the target lies.
+%%   An explicit side is used as is (no fallback).
 %% - Base position along the side: explicit (`at f`: the fraction f of the side, from its west
 %%   end for north/south and from its south end for east/west), or automatic: where the segment
 %%   from the body center to the target crosses the side.
@@ -47,11 +54,12 @@
 %%
 %% No pointer is drawn (the outline is the plain body, identical to `Gr.rectangle` or
 %% `Gr.rectangle-round`) when:
-%% - the target is not more than 0.001pt beyond the line of the (explicit or automatic) side,
-%%   in particular when it lies inside or on the body box;
-%% - the base width is 0 or negative, or the side has no straight part (e.g. the round end of a
-%%   pill shape);
-%% - the separation is not smaller than the distance from the base midpoint to the target;
+%% - no side is feasible: the target is not more than 0.001pt beyond the line of the explicit
+%%   side or of both automatic candidates (in particular when it lies inside or on the body box),
+%%   or the side has no straight part (e.g. an explicit side at the round end of a pill shape);
+%% - the effective base width (after narrowing) is at most 0.001pt (e.g. 0 or negative);
+%% - the separation is not smaller than the distance from the base midpoint to the target, or
+%%   leaves the tip at most 0.001pt beyond the side line;
 %% - the body has zero width or height.
 %% In these cases the anchors `tip`, `base`, `base-start`, and `base-end` all denote the point of
 %% the body boundary towards the target (the body center if the target is the center).
@@ -200,17 +208,23 @@ end = struct
             | East -> (x1, a)
             | West -> (x0, a)
 
-    let automatic-side (mx, my) w h (tx, ty) =
+    %% Candidate sides for automatic placement: the side through which the ray from the center
+    %% towards the target leaves the body box, then the adjacent side towards the target on the
+    %% other axis.
+    let automatic-sides (mx, my) w h (tx, ty) =
         let dx = tx -' mx in
         let dy = ty -' my in
-            if near-zero dx && near-zero dy then None
+        let vertical-side = if dy <' 0pt then South else North in
+        let horizontal-side = if dx <' 0pt then West else East in
+            if near-zero dx && near-zero dy then []
             else
                 %% compare |dy| / (h/2) with |dx| / (w/2) without dividing
-                let vertical = not ((abs-length dy *' pt-of w) <' (abs-length dx *' pt-of h)) in
-                    if vertical then (if dy <' 0pt then Some(South) else Some(North))
-                    else (if dx <' 0pt then Some(West) else Some(East))
+                if not ((abs-length dy *' pt-of w) <' (abs-length dx *' pt-of h)) then [vertical-side; horizontal-side]
+                else [horizontal-side; vertical-side]
 
-    %% The pointer as (base-start, base-end, base-midpoint, tip), if one is drawn.
+    %% The pointer as (side, base-start, base-end, base-midpoint, tip), if one is drawn.
+    %% Every pointer that is returned has a base wider than `tolerance` and a tip more than
+    %% `tolerance` beyond the side line, so no edge of it is dropped by `contour`.
     let pointer shape box (mx, my) target =
         match shape with
             | Shape(radius, width, side-opt, fraction-opt, separation) ->
@@ -218,45 +232,53 @@ end = struct
                 let w = x1 -' x0 in
                 let h = y1 -' y0 in
                 let r = max-length 0pt (min-length radius (min-length w h *' 0.5)) in
-                let side-opt =
+                let straight side =
+                    let (lo, hi) = side-range side box in (lo +' r, hi -' r) in
+                %% a side can carry a pointer if it has a straight part and the target lies beyond it
+                let feasible side =
+                    let (lo, hi) = straight side in
+                        (hi -' lo) >' tolerance && beyond side box target >' tolerance in
+                let candidates =
                     match side-opt with
-                        | Some(_) -> side-opt
-                        | None -> automatic-side (mx, my) w h target in
-                    if not (w >' 0pt && h >' 0pt) || not (width >' 0pt) then None
+                        | Some(side) -> [side]
+                        | None -> automatic-sides (mx, my) w h target in
+                let-rec first-feasible sides =
+                    match sides with
+                        | [] -> None
+                        | side :: rest -> if feasible side then Some(side) else first-feasible rest in
+                    if not (w >' 0pt && h >' 0pt) || not (width >' tolerance) then None
                     else
-                        match side-opt with
+                        match first-feasible candidates with
                             | None -> None
                             | Some(side) ->
                                 let out = beyond side box target in
                                 let (lo, hi) = side-range side box in
-                                let straight-lo = lo +' r in
-                                let straight-hi = hi -' r in
-                                    if not (out >' tolerance) || not ((straight-hi -' straight-lo) >' tolerance) then None
+                                let (straight-lo, straight-hi) = straight side in
+                                let half = min-length (width *' 0.5) ((straight-hi -' straight-lo) *' 0.5) in
+                                let requested =
+                                    match fraction-opt with
+                                        | Some(f) -> lo +' (hi -' lo) *' f
+                                        | None ->
+                                            %% the crossing of the segment center -> target with the side line
+                                            let inner = beyond side box (mx, my) in
+                                            let a-m = along side (mx, my) in
+                                            let a-t = along side target in
+                                                a-m +' (a-t -' a-m) *' (pt-of (0pt -' inner) /. pt-of (out -' inner)) in
+                                let mid = max-length (straight-lo +' half) (min-length (straight-hi -' half) requested) in
+                                let base-mid = on-side-point side box mid in
+                                let sep = max-length 0pt separation in
+                                let dist = distance base-mid target in
+                                    if not (sep <' dist) then None
                                     else
-                                        let half = min-length (width *' 0.5) ((straight-hi -' straight-lo) *' 0.5) in
-                                        let requested =
-                                            match fraction-opt with
-                                                | Some(f) -> lo +' (hi -' lo) *' f
-                                                | None ->
-                                                    %% the crossing of the segment center -> target with the side line
-                                                    let inner = beyond side box (mx, my) in
-                                                    let a-m = along side (mx, my) in
-                                                    let a-t = along side target in
-                                                        a-m +' (a-t -' a-m) *' (pt-of (0pt -' inner) /. pt-of (out -' inner)) in
-                                        let mid = max-length (straight-lo +' half) (min-length (straight-hi -' half) requested) in
-                                        let base-mid = on-side-point side box mid in
-                                        let sep = max-length 0pt separation in
-                                        let dist = distance base-mid target in
-                                            if not (sep <' dist) then None
+                                        let tip-pt =
+                                            if near-zero sep then target
                                             else
-                                                let tip-pt =
-                                                    if near-zero sep then target
-                                                    else
-                                                        let k = pt-of sep /. pt-of dist in
-                                                        let (tx, ty) = target in
-                                                        let (bx, by) = base-mid in
-                                                            (tx +' (bx -' tx) *' k, ty +' (by -' ty) *' k) in
-                                                    Some((side, on-side-point side box (mid -' half), on-side-point side box (mid +' half), base-mid, tip-pt))
+                                                let k = pt-of sep /. pt-of dist in
+                                                let (tx, ty) = target in
+                                                let (bx, by) = base-mid in
+                                                    (tx +' (bx -' tx) *' k, ty +' (by -' ty) *' k) in
+                                            if not (beyond side box tip-pt >' tolerance) then None
+                                            else Some((side, on-side-point side box (mid -' half), on-side-point side box (mid +' half), base-mid, tip-pt))
 
     %% Contour elements: a straight segment, or a cubic Bezier (two control points, end point).
     type element =
@@ -336,6 +358,10 @@ end = struct
                 let (mx, my) = ((x0 +' x1) *' 0.5, (y0 +' y1) *' 0.5) in
                 let r = max-length 0pt (min-length radius (min-length w h *' 0.5)) in
                 let plain = if r >' 0pt then Node.rounded-rectangle (mx, my) w h r else Node.rectangle (mx, my) w h in
+                let (rx, ry) = Node.center body in
+                let _ =
+                    if not (abs-length (rx -' mx) >' tolerance || abs-length (ry -' my) >' tolerance) then ()
+                    else abort-with-message `Callout.make: the body's reference point must be the center of its bounding box` in
                 let target-pt = PointSource.resolve target in
                 let ptr = pointer shape box (mx, my) target-pt in
                 let toward =

@@ -486,6 +486,31 @@ let callout-results = [
         && no-pointer (Callout.make (Callout.rectangle (0pt -' 4mm)) (pt-of (0cm, 3cm)) body) (0cm, 1cm)
         %% a pill: the east side is a half circle
         && no-pointer (Callout.make (Callout.rounded 1cm 4mm) (pt-of (5cm, 0cm)) body) (2cm, 0cm));
+    check `callout: automatic placement falls back to the adjacent feasible side`
+        (let pill = Callout.rounded 1cm 4mm in
+        %% the ray leaves through the east side, a half circle; the north side can take the pointer
+        let c = Callout.make pill (pt-of (5cm, 1.2cm)) body in
+            near-point (a Callout.tip c) (5cm, 1.2cm)
+            && near-point (a Callout.base-end c) (1cm, 1cm) && near-point (a Callout.base-start c) (0.6cm, 1cm)
+            && single-outline c
+            %% an explicit side is not replaced
+            && (let e = Callout.make (pill |> Callout.on-side Callout.east) (pt-of (5cm, 1.2cm)) body in
+                no-pointer e (a Callout.base e)
+                && near-point (a Callout.tip e) (Node.anchor (Anchor.direction (atan2 1.2 5. *. 180. /. math-pi)) (Node.rounded-rectangle (0cm, 0cm) 4cm 2cm 1cm)))
+            %% a tall pill: the ray leaves through the round north end; the east side takes it
+            && (let tall = Node.rectangle (0cm, 0cm) 2cm 4cm in
+                let t = Callout.make pill (pt-of (1.2cm, 5cm)) tall in
+                    near-point (a Callout.tip t) (1.2cm, 5cm)
+                    && near-point (a Callout.base-end t) (1cm, 1cm) && near-point (a Callout.base-start t) (1cm, 0.6cm))
+            %% neither candidate feasible: the target is level with the body
+            && no-pointer (Callout.make pill (pt-of (5cm, 0cm)) body) (2cm, 0cm));
+    check `callout: pointers below the 0.001pt tolerance are not drawn`
+        (let tiny w = Callout.make (Callout.rectangle w) (pt-of (0cm, 3cm)) body in
+        let low d = Callout.make (Callout.rectangle 4mm) (pt-of (0cm, 1cm +' d)) body in
+        let sep d = Callout.make (Callout.rectangle 4mm |> Callout.with-separation d) (pt-of (0cm, 3cm)) body in
+            no-pointer (tiny 0.0005pt) (0cm, 1cm) && near-point (a Callout.tip (tiny 0.002pt)) (0cm, 3cm)
+            && no-pointer (low 0.0005pt) (0cm, 1cm) && near-point (a Callout.tip (low 0.002pt)) (0cm, 1cm +' 0.002pt)
+            && no-pointer (sep (2cm -' 0.0005pt)) (0cm, 1cm) && single-outline (sep (2cm -' 0.002pt)));
     check `callout: a degenerate body draws no pointer`
         (let flat = Node.rectangle (0cm, 0cm) 0cm 1cm in
         let c = Callout.make (Callout.rectangle 4mm) (pt-of (3cm, 0cm)) flat in

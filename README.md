@@ -268,7 +268,12 @@ A callout has two independent positions: its body and its target. Build it in th
 
 `Callout.fit shape padding content center target` does steps 1 and 3 at once for a body at a fixed
 point. Only the bounding box and the content of the body are used; the corner radius comes from the
-shape. Targets are resolved in the same local coordinates as the body, and the scene origin is
+shape.
+
+**Precondition:** the body's reference point (`Node.center`) must be the center of its bounding box
+(within 0.001pt); `Callout.make` aborts with an error otherwise. This holds for the built-in shapes and
+for `Node.fit` with `Node.rectangle` or `Node.rounded r` (the usual bodies), but not necessarily for
+`Node.custom` nodes or custom `fit` shapes. Targets are resolved in the same local coordinates as the body, and the scene origin is
 applied once, at rendering.
 
 Translating a *completed* callout (`Node.shift`, `Node.align`, `Node.next-to`, or `Drawable` moves)
@@ -286,7 +291,10 @@ Callout.rounded radius base-width                 %% rounded corners
 ```
 
 - **Automatic side:** the side through which the ray from the body center towards the target leaves
-  the body box (ties go to north/south). **Automatic position:** where that ray crosses the side.
+  the body box (ties go to north/south); if that side cannot carry the pointer (no straight part, or
+  the target is not beyond it), the adjacent side towards the target on the other axis is used.
+  An explicit side is never replaced. **Automatic position:** where the ray from the body center
+  towards the target crosses the chosen side.
 - **Explicit position** `at f`: the fraction `f` of the side, measured from its west end (north and
   south sides) or its south end (east and west sides). Combine with `on-side` for full control;
   pointers towards targets that are not in front of the base are oblique.
@@ -299,11 +307,13 @@ The pointer triangle lies strictly beyond its side line and the body on or behin
 never intersects itself and contains no doubled-back or zero-length edges. **No pointer** is drawn,
 and the outline is the plain body (identical to `Gr.rectangle` or `Gr.rectangle-round`), when:
 
-- the target is not more than 0.001pt beyond the line of the chosen side, in particular when it lies
-  inside or on the body box (also in the corner squares outside a rounded corner), or when an explicit
-  side faces away from the target;
-- the base width is 0 or negative, or the chosen side has no straight part (the round end of a pill);
-- the separation is not smaller than the distance from the base midpoint to the target;
+- no side can carry the pointer: the target is not more than 0.001pt beyond the line of the explicit
+  side or of both automatic candidates (in particular when it lies inside or on the body box, also in
+  the corner squares outside a rounded corner), or the explicit side has no straight part (the round
+  end of a pill);
+- the base width after narrowing is at most 0.001pt (e.g. 0 or negative);
+- the separation is not smaller than the distance from the base midpoint to the target, or leaves the
+  tip at most 0.001pt beyond the side line;
 - the body has zero width or height.
 
 In these cases the pointer anchors below all denote the point of the body boundary towards the
