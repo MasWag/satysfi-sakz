@@ -132,6 +132,31 @@ let-inline ctx \composition =
     ] in
     inline-graphics 11cm 4cm 0pt (Scene.render ctx drawables)
 
+%% (10) Node-level positioning: positioned nodes keep their anchors, so edges follow them.
+let-inline ctx \node-positioning =
+    let ctx = Context.set-font-size 9pt ctx in
+    let pad = Node.padding 1.5mm 1mm in
+    let fit it = Node.fit Node.rectangle pad (Content.of-inline ctx it) (0cm, 0cm) in
+    let start = fit {start} |> Node.align Anchor.west (0.3cm, 1.6cm) in
+    let middle = Node.fit (Node.rounded 2mm) pad (Content.of-lines ctx {| a taller | middle node |}) (0cm, 0cm)
+        |> Node.next-to Anchor.east 1cm start in
+    let finish = fit {finish} |> Node.next-to Anchor.east 1cm middle in
+    let side = Node.circle (0cm, 0cm) 3mm |> Node.next-to Anchor.south-east 4mm middle in
+    let note = fit {placed above} |> Node.next-to Anchor.north 5mm middle in
+    let arrow a b = Drawable.of-edge Style.default (Edge.arrow [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]) in
+    let drawables = [
+        Drawable.of-node frame start;
+        Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-orange)) middle;
+        Drawable.of-node frame finish;
+        Drawable.of-node (Style.fill-only orange) side;
+        Drawable.of-node frame note;
+        arrow start middle;
+        arrow middle finish;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor middle Anchor.south-east; Edge.anchor side Anchor.north-west]);
+        Drawable.of-edge (Style.stroke-only 0.5pt red) (Edge.arrow [Edge.anchor note Anchor.south; Edge.anchor middle Anchor.north]);
+    ] in
+    inline-graphics 11cm 3.6cm 0pt (Scene.render ctx drawables)
+
 in
 
 StdJa.document (|
@@ -148,4 +173,6 @@ StdJa.document (|
     +p { \nested; }
     +p { (9) Composition with \code(`next-to`); and \code(`align`);. }
     +p { \composition; }
+    +p { (10) Node-level positioning with \code(`Node.next-to`); and \code(`Node.align`);: anchors and edges follow. }
+    +p { \node-positioning; }
 >

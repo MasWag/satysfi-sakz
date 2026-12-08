@@ -31,6 +31,14 @@ module Bounds: sig
     %% The anchor of a non-empty box, using bounding-box semantics: the box is its own boundary
     %% and its center is the reference point. `None` for empty bounds.
     val anchor: Anchor.t -> t -> point option
+    %% `align-offset anchor point b`: the translation that moves the box `b` so that its anchor
+    %% lies at `point`; `(0, 0)` for empty bounds. Used by `Node.align` and `Drawable.align`.
+    val align-offset: Anchor.t -> point -> t -> length * length
+    %% `next-to-offset anchor gap reference b`: the translation that places the box `b` beyond the
+    %% point `anchor` of the box `reference`, `gap` away along each axis on which that point is off
+    %% center, touching it with the mirrored point of `b`; `(0, 0)` if either box is empty.
+    %% Used by `Node.next-to` and `Drawable.next-to`.
+    val next-to-offset: Anchor.t -> length -> t -> t -> length * length
 end = struct
     type t =
         | Empty
@@ -96,4 +104,24 @@ end = struct
                 let center = ((x0 +' x1) *' 0.5, (y0 +' y1) *' 0.5) in
                 let bbox = ((x0, y0), (x1, y1)) in
                     Some(Anchor.resolve center bbox (Anchor.box-border center bbox) (fun _ -> None) which)
+
+    let align-offset which (tx, ty) b =
+        match anchor which b with
+            | None -> (0pt, 0pt)
+            | Some((ax, ay)) -> (tx -' ax, ty -' ay)
+
+    %% Anchor points come from trigonometry, so "on the center line" means within a tolerance.
+    let negligible len = not (len <' (0pt -' 0.001pt) || len >' 0.001pt)
+    let sign len = if negligible len then 0. else if len <' 0pt then 0. -. 1. else 1.
+    let fraction a lo hi = if negligible (hi -' lo) then 0.5 else (a -' lo) /' (hi -' lo)
+
+    let next-to-offset which gap reference b =
+        match (reference, anchor which reference) with
+            | (Box((x0, y0), (x1, y1)), Some((ax, ay))) ->
+                let cx = (x0 +' x1) *' 0.5 in
+                let cy = (y0 +' y1) *' 0.5 in
+                let target = (ax +' gap *' (sign (ax -' cx)), ay +' gap *' (sign (ay -' cy))) in
+                let mirrored = Anchor.relative (1. -. fraction ax x0 x1) (1. -. fraction ay y0 y1) in
+                    align-offset mirrored target b
+            | _ -> (0pt, 0pt)
 end

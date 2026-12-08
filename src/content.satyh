@@ -28,6 +28,8 @@ module Content: sig
     val align-center: t -> t
     val align-right: t -> t
     %% Space between the depth of a line and the height of the next one (default 0.75mm).
+    %% Negative gaps are treated as 0 (lines never overlap), so the measured box always contains
+    %% the rendered lines.
     val with-line-gap: length -> t -> t
     val width: t -> length
     val height: t -> length
@@ -59,7 +61,7 @@ end = struct
     let align-right = with-align 1.
     let with-line-gap gap content =
         match content with
-            | Content(lines, a, _) -> Content(lines, a, gap)
+            | Content(lines, a, _) -> Content(lines, a, (if gap <' 0pt then 0pt else gap))
 
     let max-length a b = if a >' b then a else b
 

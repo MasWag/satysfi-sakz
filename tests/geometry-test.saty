@@ -225,12 +225,77 @@ let results = [
                     acc && near (1pt *' f) 1pt)) true [0.; 30.; 75.; 135.; 200.; 290.]
             && near-point (Node.anchor Anchor.east e) (2cm, 0cm)
             && near-point (Node.anchor Anchor.north e) (0cm, 1cm));
-    check `anchors: rounded rectangle corner anchors lie on the corner arcs`
-        (let r = Node.rounded-rectangle (0cm, 0cm) 4cm 2cm 5mm in
-            near (Point.distance (1.5cm, 0.5cm) (Node.anchor Anchor.north-east r)) 5mm
-            && near (Point.distance (0cm -' 1.5cm, 0cm -' 0.5cm) (Node.anchor Anchor.south-west r)) 5mm
+    %% Rounded corners are the cubic Beziers drawn by `Gr.rectangle-round` (control points 0.4 r
+    %% from the corner), not circular arcs: the curve midpoint is 0.725 r from the corner center
+    %% along each axis (a circle would give 0.7071 r).
+    check `anchors: rounded rectangle corner anchors lie on the rendered Bezier corners`
+        (let sq = Node.rounded-rectangle (0cm, 0cm) 2cm 2cm 5mm in
+        let r = Node.rounded-rectangle (0cm, 0cm) 4cm 2cm 5mm in
+        %% Distance from a point to the (densely sampled) NE corner curve of `r`.
+        let corner s = (
+            let u = 1. -. s in
+            let (kx, ky) = (2cm, 1cm) in
+            let (x0, y0) = (kx, ky -' 5mm) in
+            let (x1, y1) = (kx, ky -' 2mm) in
+            let (x2, y2) = (kx -' 2mm, ky) in
+            let (x3, y3) = (kx -' 5mm, ky) in
+                (x0 *' (u *. u *. u) +' x1 *' (3. *. u *. u *. s) +' x2 *' (3. *. u *. s *. s) +' x3 *' (s *. s *. s),
+                 y0 *' (u *. u *. u) +' y1 *' (3. *. u *. u *. s) +' y2 *' (3. *. u *. s *. s) +' y3 *' (s *. s *. s))) in
+        let-rec nearest pt i acc =
+            if i > 2000 then acc
+            else nearest pt (i + 1) (min-length acc (Point.distance pt (corner ((float i) /. 2000.)))) in
+        let on-corner pt = (nearest pt 0 1cm) <' 0.05pt in
+        let ne = Node.anchor Anchor.north-east r in
+        let d20 = Node.anchor (Anchor.direction 20.) r in
+            near-point (Node.anchor Anchor.north-east sq) (5mm +' 5mm *' 0.725, 5mm +' 5mm *' 0.725)
+            && near-point (Node.anchor Anchor.south-west sq) (0mm -' 5mm -' 5mm *' 0.725, 0mm -' 5mm -' 5mm *' 0.725)
+            && on-corner ne && on-corner d20
+            %% on the ray towards the bounding-box corner
+            && (let (x, y) = ne in near x (y *' 2.))
             && near-point (Node.anchor Anchor.north r) (0cm, 1cm)
-            && near-point (Node.anchor Anchor.east r) (2cm, 0cm));
+            && near-point (Node.anchor Anchor.east r) (2cm, 0cm)
+            && near-point (Node.anchor (Anchor.direction 80.) sq) (1cm *' (cos (80. *. math-pi /. 180.) /. sin (80. *. math-pi /. 180.)), 1cm));
+    check `anchors: degenerate ellipses`
+        (let vertical = Node.ellipse (1cm, 1cm) 0cm 2cm in
+        let point-like = Node.ellipse (1cm, 1cm) 0cm 0cm in
+            near-point (Node.anchor (Anchor.direction 60.) vertical) (1cm, 3cm)
+            && near-point (Node.anchor (Anchor.direction 250.) vertical) (1cm, 0cm -' 1cm)
+            && near-point (Node.anchor Anchor.east vertical) (1cm, 1cm)
+            && near-point (Node.anchor Anchor.north-east point-like) (1cm, 1cm));
+    check `anchors: negative dimensions are taken by absolute value`
+        (near-box (Node.bounds (Node.rectangle (0cm, 0cm) (0cm -' 4cm) (0cm -' 2cm))) (Node.bounds (Node.rectangle (0cm, 0cm) 4cm 2cm))
+            && near-point (Node.anchor Anchor.east (Node.rectangle (0cm, 0cm) (0cm -' 4cm) 2cm)) (2cm, 0cm)
+            && near-point (Node.anchor Anchor.north (Node.circle (0cm, 0cm) (0cm -' 1cm))) (0cm, 1cm)
+            && near-point (Node.anchor Anchor.north-east (Node.rounded-rectangle (0cm, 0cm) (0cm -' 2cm) 2cm 5mm))
+                (Node.anchor Anchor.north-east (Node.rounded-rectangle (0cm, 0cm) 2cm 2cm 5mm))
+            && near-point (Node.anchor Anchor.east (Node.ellipse (0cm, 0cm) (0cm -' 2cm) 1cm)) (2cm, 0cm));
+
+    %% ---- Phase 2 review: node-level positioning (anchors follow the node) ----
+    check `node positioning: shift moves bounds, anchors, named anchors, and outline together`
+        (let n = Node.rounded-rectangle (0cm, 0cm) 2cm 1cm 2mm |> Node.with-anchor `tip` (1cm, 0cm) in
+        let m = Node.shift 3cm (0cm -' 1cm) n in
+            near-box (Node.bounds m) ((2cm, 0cm -' 1.5cm), (4cm, 0cm -' 0.5cm))
+            && near-point (Node.center m) (3cm, 0cm -' 1cm)
+            && near-point (Node.anchor Anchor.north-east m) (Point.shift 3cm (0cm -' 1cm) (Node.anchor Anchor.north-east n))
+            && near-point (Node.anchor (Anchor.direction 200.) m) (Point.shift 3cm (0cm -' 1cm) (Node.anchor (Anchor.direction 200.) n))
+            && near-point (Node.anchor (Anchor.named `tip`) m) (4cm, 0cm -' 1cm)
+            && near-box (graphics-bbox (Node.render thin m origin)) ((2cm, 0cm -' 1.5cm), (4cm, 0cm -' 0.5cm)));
+    check `node positioning: next-to and align, and edges follow the positioned node`
+        (let a = Node.rectangle (0cm, 0cm) 2cm 1cm in
+        let b = Node.rectangle (0cm, 0cm) 2cm 1cm |> Node.next-to Anchor.east 1cm a in
+        let c = Node.circle (9cm, 9cm) 5mm |> Node.next-to Anchor.south-west 2mm a in
+        let d = Node.rectangle (5cm, 5cm) 1cm 1cm |> Node.align Anchor.north-west (0cm, 0cm) in
+        let e = Edge.arrow [PointSource.anchor a Anchor.east; PointSource.anchor b Anchor.west] in
+            near-box (Node.bounds b) ((2cm, 0cm -' 0.5cm), (4cm, 0.5cm))
+            && near-point (Node.anchor Anchor.west b) (2cm, 0cm)
+            && near-point (PointSource.resolve (PointSource.anchor b Anchor.west)) (2cm, 0cm)
+            && near-box (Node.bounds c) ((0cm -' 2.2cm, 0cm -' 1.7cm), (0cm -' 1.2cm, 0cm -' 0.7cm))
+            && near-box (Node.bounds d) ((0cm, 0cm -' 1cm), (1cm, 0cm))
+            && (let ((x0, _), (x1, _)) = graphics-bbox (render-edge thin e) in near x0 1cm && near x1 (2cm -' 0.5pt))
+            %% node and drawable positioning agree
+            && near-bounds (Drawable.local-bounds (Drawable.of-node thin (Node.rectangle (0cm, 0cm) 2cm 1cm) |> Drawable.next-to Anchor.east 1cm (Drawable.of-node thin a)))
+                (Node.bounds b));
+
     check `anchors: custom nodes default to their bounding box and accept borders and names`
         (let n = Node.custom (0cm, 0cm) ((1cm, 1cm), (0cm -' 1cm, 0cm -' 1cm)) [] in
         let m = n |> Node.with-border (fun deg -> (if (1pt *' deg) <' 0pt then (0cm, 0cm) else (3cm, 3cm))) |> Node.with-anchor `tip` (5cm, 0cm) in
@@ -340,6 +405,13 @@ let-inline ctx \context-checks =
             let c = Content.of-lines ctx {| Top | a much longer middle line | 日本語 gy |} |> Content.with-line-gap 1mm in
                 near (Content.height c) (h1 +' d1 +' h2 +' d2 +' h3 +' d3 +' 2mm)
                 && near (Content.width c) (max-length w1 (max-length w2 w3)));
+        check `content: negative line gaps are treated as zero`
+            (let lines = {| first gy | second gy |} in
+            let c0 = Content.of-lines ctx lines |> Content.with-line-gap 0pt in
+            let cn = Content.of-lines ctx lines |> Content.with-line-gap (0pt -' 1cm) in
+            let n = Node.fit Node.rectangle (Node.padding 0pt 0pt) cn (0cm, 0cm) in
+                near (Content.height cn) (Content.height c0) && Content.height cn >' 0pt
+                && near-box (rendered-box n) (Node.bounds n));
         check `content: empty content measures zero`
             (let (w, h) = Content.size Content.empty in near w 0pt && near h 0pt);
         check `fit: empty content gives a frame of twice the padding`

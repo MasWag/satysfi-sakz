@@ -129,29 +129,13 @@ end = struct
             (fun origin -> List.fold-left (fun acc d -> List.append acc (render d origin)) [] drawables),
             (fun origin -> Bounds.union-all (List.map (fun d -> bounds d origin) drawables)))
 
-    %% The origin at which `drawable` must be drawn so that the box point `which` of its bounds
-    %% (measured at `origin`) lands at the absolute point `(tx, ty)`.
-    let aligned-origin which (tx, ty) drawable (ox, oy) =
-        match Bounds.anchor which (bounds drawable (ox, oy)) with
-            | None -> (ox, oy)
-            | Some((ax, ay)) -> (ox +' tx -' ax, oy +' ty -' ay)
+    %% Positioning measures the bounds at the actual origin and moves the drawable accordingly.
+    let moved-by offset-at drawable =
+        moved (fun (ox, oy) -> (let (dx, dy) = offset-at (ox, oy) in (ox +' dx, oy +' dy))) drawable
 
     let align which (px, py) drawable =
-        moved (fun (ox, oy) -> aligned-origin which (ox +' px, oy +' py) drawable (ox, oy)) drawable
-
-    %% Anchor points come from trigonometry, so "on the center line" means within a tolerance.
-    let negligible len = not (len <' (0pt -' 0.001pt) || len >' 0.001pt)
-    let sign len = if negligible len then 0. else if len <' 0pt then 0. -. 1. else 1.
-    let fraction a lo hi = if negligible (hi -' lo) then 0.5 else (a -' lo) /' (hi -' lo)
+        moved-by (fun (ox, oy) -> Bounds.align-offset which (ox +' px, oy +' py) (bounds drawable (ox, oy))) drawable
 
     let next-to which gap reference drawable =
-        moved (fun origin -> (
-            match (Bounds.corners (bounds reference origin), Bounds.anchor which (bounds reference origin)) with
-                | (Some(((x0, y0), (x1, y1))), Some((ax, ay))) ->
-                    let cx = (x0 +' x1) *' 0.5 in
-                    let cy = (y0 +' y1) *' 0.5 in
-                    let target = (ax +' gap *' (sign (ax -' cx)), ay +' gap *' (sign (ay -' cy))) in
-                    let mirrored = Anchor.relative (1. -. fraction ax x0 x1) (1. -. fraction ay y0 y1) in
-                        aligned-origin mirrored target drawable origin
-                | _ -> origin)) drawable
+        moved-by (fun origin -> Bounds.next-to-offset which gap (bounds reference origin) (bounds drawable origin)) drawable
 end

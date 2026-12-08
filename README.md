@@ -99,16 +99,19 @@ let-inline ctx \pipeline =
     let style = Style.make (Some(0.5pt, Color.black)) (Some(Color.gray 0.92)) in
     let parse = Node.fit Node.rectangle pad (Content.of-lines ctx {| Parse | ${x \mapsto y} |}) (1.5cm, 1.2cm) in
     let check = Node.fit (Node.rounded 2mm) pad (Content.of-inline ctx {検査}) (4.5cm, 1.2cm) in
-    let report = Drawable.of-node style (Node.fit Node.rectangle pad (Content.of-inline ctx {Report}) (0cm, 0cm)) in
-    let parse-d = Drawable.of-node style parse in
-    let check-d = Drawable.of-node style check in
-    let report-d = report |> Drawable.next-to Anchor.east 8mm check-d in
+    %% Positioned at the node level, so its anchors follow the new position.
+    let report = Node.fit Node.rectangle pad (Content.of-inline ctx {Report}) (0cm, 0cm)
+        |> Node.next-to Anchor.east 8mm check in
     let mark =
         Drawable.of-path (Style.fill-only Color.red) (Gr.circle (0cm, 0cm) 0.6mm)
             |> Drawable.at (PointSource.anchor check Anchor.north-east) in
     let drawables = [
-        parse-d; check-d; report-d; mark;
+        Drawable.of-node style parse;
+        Drawable.of-node style check;
+        Drawable.of-node style report;
+        mark;
         Drawable.of-edge Style.default (Edge.arrow [Edge.anchor parse Anchor.east; Edge.anchor check Anchor.west]);
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor check Anchor.east; Edge.anchor report Anchor.west]);
     ] in
     inline-graphics 9cm 2.4cm 0pt (Scene.render ctx drawables)
 in
@@ -183,17 +186,34 @@ aliases), and `Drawable.at source d` moves a drawable's local origin to a point 
 - raw graphics are measured by rendering them at the origin in question, so the function need not be
   translation-invariant; `Drawable.of-graphics-with-bounds` and `Drawable.with-bounds` supply bounds explicitly.
 
-Positioning: `Drawable.align anchor point d` puts a bounding-box anchor of `d` at a point, and
-`Drawable.next-to anchor gap reference d` places `d` beyond that anchor of `reference`, `gap` apart
-(e.g. `next-to Anchor.east 2mm a b` puts `b` to the right of `a`, vertically centered).
+Positioning comes at two levels with the same semantics (both use `Bounds.align-offset` and
+`Bounds.next-to-offset`):
+
+- **Nodes:** `Node.shift dx dy n`, `Node.align anchor point n`, and `Node.next-to anchor gap reference n`
+  return *translated nodes*: outline, content, reference point, bounds, border, and named anchors
+  move together. Edges and point sources built from the result follow the new position, so use these
+  whenever something must connect to the positioned node:
+
+  ```
+  let a = Node.rectangle (0cm, 0cm) 2cm 1cm in
+  let b = Node.rectangle (0cm, 0cm) 2cm 1cm |> Node.next-to Anchor.east 1cm a in
+  Edge.arrow [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]   %% connects the moved b
+  ```
+
+- **Drawables:** `Drawable.align` and `Drawable.next-to` position arbitrary drawables (groups, paths,
+  raw graphics) by their bounds. They move only the rendering; a node wrapped in a drawable keeps
+  its original anchors, so position nodes with the `Node` functions before wrapping them.
 
 ### Towards callouts
 
 A callout can be built from these pieces without new primitives: measure its text with
 `Content.size` (or let `Node.fit` do it), resolve the pointer target with `PointSource.resolve`, and
 pass `Node.fit` a custom shape closure that builds the body-plus-pointer outline from the outer size
-and the captured target point, exposing the pointer tip with `Node.with-anchor`. Its bounds then
-take part in `align`/`next-to` like any other node.
+and the captured target point, exposing the pointer tip with `Node.with-anchor`. Targets can be
+positioned compositionally with the `Node` positioning functions, and their anchors follow. Note
+that a pointer built from a captured target is part of the final geometry: translating the finished
+callout would move the pointer away from its target, so a callout should position its *body* first
+(e.g. with `Node.next-to` on a frame) and then build its outline towards the resolved target.
 
 Paths
 -----

@@ -74,6 +74,10 @@ let results = [
             (match Bounds.corners (Drawable.local-bounds b) with
                 | Some(box) -> near-box box ((1.1cm, 0cm -' 0.5cm), (2.1cm, 0.5cm))
                 | None -> false));
+    check `Node.next-to moves anchors`
+        (let a = Node.rectangle (0cm, 0cm) 2cm 1cm in
+        let b = Node.rectangle (5cm, 5cm) 2cm 1cm |> Node.next-to Anchor.east 1cm a in
+            near-point (Node.anchor Anchor.west b) (2cm, 0cm));
     check `Drawable.group renders every member`
         (List.length (Drawable.render (Drawable.group drawables) (0pt, 0pt)) > 5);
 ]
