@@ -7,6 +7,8 @@ module Point: sig
     val shift: length -> length -> point -> point
     %% Euclidean distance between two points.
     val distance: point -> point -> length
+    %% Whether two points coincide exactly.
+    val equal: point -> point -> bool
 end = struct
     let shift-x dx (x, y) = (x +' dx, y)
     let shift-y dy (x, y) = (x, y +' dy)
@@ -17,4 +19,6 @@ end = struct
         let dy = y2 -' y1 in
         let theta = atan2 (dy /' 1pt) (dx /' 1pt) in
             dx *' (cos theta) +' dy *' (sin theta)
+    let length-equal a b = not (a <' b || a >' b)
+    let equal (x1, y1) (x2, y2) = length-equal x1 x2 && length-equal y1 y2
 end

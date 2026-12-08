@@ -16,6 +16,50 @@ Core Concepts
 - `Arrowhead`: arrowhead shapes (`vee`, `triangle`) used by `Edge.arrow-with` and `Edge.double-arrow-with`.
 - `Shape`: general-purpose closed shapes returned as SATySFi `path` values, such as `Shape.block-arrow`.
 
+Quick start
+-----------
+
+A complete document (compile it from the repository root; after `satyrographos install`,
+the `@import`s can be replaced by `@require: sakz/...`):
+
+```
+@require: base/path
+@require: gr
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/arrowhead
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/shape
+@import: ../src/drawable
+@import: ../src/scene
+
+let-inline ctx \figure =
+    let a = Node.rectangle (1cm, 1cm) 1.6cm 0.8cm in
+    let b = Node.circle (5cm, 1cm) 0.5cm in
+    let wave =
+        Path.start (0cm, 0cm)
+            |> Path.bezier-to (0.5cm, 0.6cm) (1cm, 0.6cm) (1.5cm, 0cm)
+            |> Path.terminate in
+    let drawables = [
+        Drawable.of-node Style.default a;
+        Drawable.of-node Style.default b;
+        Drawable.of-edge Style.default
+            (Edge.arrow-with (Arrowhead.triangle 2.5mm 2mm) [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]);
+        Drawable.of-path (Style.stroke-only 1pt Color.black) wave
+            |> Drawable.attach a Anchor.south (0cm -' 0.75cm, 0cm -' 0.75cm);
+        Drawable.of-path (Style.fill-only (Color.gray 0.6)) (Shape.block-arrow 2mm 4mm 3mm (6cm, 1cm) (7.5cm, 1cm));
+    ] in
+    inline-graphics 8cm 2cm 0pt (Scene.render ctx drawables)
+in
+
+StdJa.document (| title = {SakZ}; author = {}; show-title = false; show-toc = false; |) '<
+    +p { \figure; }
+>
+```
+
 Coordinate convention
 ---------------------
 
@@ -64,8 +108,18 @@ Drawable.of-edge Style.default
 `Arrowhead.vee length width` is an open V; `Arrowhead.triangle length width` is a filled triangle.
 `length` is measured along the shaft and `width` across the base (a half-angle α corresponds to
 `width = 2 · length · tan α`). The head takes its color and thickness from the edge's stroke style.
-The shaft is shortened so that it ends inside a filled head (or meets the arms of a vee for double
-arrows), which avoids artifacts at the junction for thick lines.
+
+Before drawing, an edge adapts its head with `Arrowhead.fit`:
+
+- the width is raised to at least `2 · |gap| + thickness` (`thickness` for an ordinary arrow), so that
+  the shaft, including both lines of a double arrow, always ends inside the head;
+- the length is limited to the last segment, and further if necessary so that the shaft keeps at
+  least half of the last segment. The shaft end therefore always lies on the last segment and is
+  oriented like the head, also for bent double arrows with a short final segment.
+
+The shaft stops inside a filled head, or where it meets the arms of a vee, so thick lines produce no
+artifacts at the junction. A vee is pulled back so that the outer point of its mitred tip lands
+exactly on the end point.
 
 Block arrows
 ------------
@@ -98,18 +152,38 @@ Both work with `Drawable.group`, `Drawable.attach`, and `Drawable.shift`.
 Edge cases and limitations
 --------------------------
 
-- An arrowhead points away from the last point that differs from the tip; if all points of an arrow
-  coincide, no head is drawn. If the last segment is shorter than the shaft retreat, the shaft ends at
-  the previous point and the head keeps its full size.
-- Negative arrowhead or block-arrow dimensions are clamped to 0; a head with zero length or width is not drawn.
-- `Shape.block-arrow` widens a head narrower than the shaft to the shaft width, shortens a head longer
-  than the arrow to the arrow length, and yields an invisible degenerate path for coincident endpoints.
+- Edges remove consecutive duplicate points before computing any geometry. With fewer than two
+  distinct points nothing is drawn.
+- Negative arrowhead or block-arrow dimensions are clamped to 0; a head with zero length or width is
+  not drawn. If the last segment is shorter than about the stroke thickness, the head shrinks to
+  nothing. The sign of a double line's gap is irrelevant.
+- `Shape.block-arrow` never produces zero-length or doubled-back outline edges: a head narrower than
+  the shaft is widened to the shaft width (no shoulders), a head longer than the arrow leaves only the
+  head, a zero head length gives a rectangle, a zero shaft width gives only the head, and coincident
+  endpoints give an invisible single-point path.
 - A path consisting of a single point (e.g. `Gr.poly-line p []`) draws nothing visible.
 - Filling an open path closes it implicitly (PDF semantics).
+- PDF viewers bevel mitre joins sharper than about 11.5° (vee heads with `width < length / 5`);
+  such heads end slightly short of the end point.
 - Arrowheads are drawn only at the end of an edge. Paths and shapes have no anchors.
 - Edges ignore the fill component of their style.
-- Compatibility: existing APIs are unchanged. The default open arrowhead is now drawn as a single
-  joined stroke instead of two separate lines, so its tip is slightly sharper for thick lines.
+- Compatibility: existing APIs are unchanged. The default open arrowhead is drawn as one joined stroke
+  whose tip lands exactly on the end point; previously its mitre overshot the end point by the stroke
+  thickness (0.5pt with `Style.default`). Repeated points in edges are now ignored instead of producing
+  misplaced offset lines.
+
+Tests
+-----
+
+`tests/geometry-test.saty` checks edge, arrowhead, block-arrow, and drawable geometry through bounding
+boxes. Compiling it evaluates every check; a failure aborts with `geometry test failed: <name>`:
+
+```
+satysfi tests/geometry-test.saty
+```
+
+CI runs the tests and compiles every example with SATySFi 0.0.6 (the minimum supported version) and 0.0.11.
+Note that SATySFi 0.0.6 rejects `(` and `)` inside math; use `\paren{...}` instead.
 
 Examples
 --------

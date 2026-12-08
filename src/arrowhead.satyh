@@ -1,5 +1,6 @@
 @require: gr
 @require: geom
+@import: ./point
 
 %% Arrowhead shapes for edges.
 %% An arrowhead is pure geometry (a shape with an axial length and a full width);
@@ -14,33 +15,52 @@
 %%
 %% Negative dimensions are clamped to 0. An arrowhead whose length or width is 0
 %% draws nothing and does not shorten the shaft.
+%%
+%% `Edge` does not draw an arrowhead exactly as specified: it first adapts it with `fit`
+%% to the stroke thickness, the shaft offset, and the length of the last segment.
 module Arrowhead: sig
     type t
     %% `vee length width`: an open, stroked V-shaped head.
+    %% The V is pulled back so that the outer point of its mitred tip lands exactly on the tip point.
+    %% (PDF viewers bevel mitres sharper than about 11.5 degrees, i.e. `width < length / 5`;
+    %% such heads end slightly short of the tip.)
     val vee: length -> length -> t
     %% `triangle length width`: a filled triangular head (filled with the stroke color, not stroked).
     val triangle: length -> length -> t
     %% The historical SakZ arrowhead: a vee whose arms are 3mm long at +/- 30 degrees.
     val default: t
+    %% `(length, width)` of a head.
+    val dimensions: t -> length * length
+    %% `fit thickness offset segment head` is the head that is actually drawn:
+    %% - its width is raised to at least `2 * |offset| + thickness`, so every shaft line
+    %%   (at distance `|offset|` from the axis, `thickness` wide) ends inside the head;
+    %% - its length is limited to `segment` (the length of the last segment) and further,
+    %%   if necessary, so that the shaft keeps at least half of the last segment.
+    %%   If even that is impossible (a segment shorter than about the stroke thickness),
+    %%   the head shrinks to nothing and the edge is drawn without it.
+    %% Empty heads stay empty.
+    val fit: length -> length -> length -> t -> t
     %% `render head (thickness, color) tip from` draws the head at `tip`, pointing away from `from`.
     %% Points are absolute. Nothing is drawn if `tip` and `from` coincide.
     val render: t -> length * color -> point -> point -> graphics list
     %% `retreat head thickness offset` is how far the shaft must stop short of the tip.
-    %% `offset` is the distance of the shaft's centre line from the edge axis
-    %% (0 for an ordinary arrow, the gap for each line of a double arrow).
-    %% - vee: `offset * length / (width / 2)`, so the lines of a double arrow meet the arms
-    %%   (an ordinary arrow keeps its shaft up to the tip, as before).
+    %% `offset` is the distance of a shaft line from the edge axis (0 for an ordinary arrow,
+    %% the gap for each line of a double arrow); its sign is ignored.
+    %% - vee: the shaft ends where it meets the centre line of the arms (for an ordinary arrow,
+    %%   at the vertex of the V), which lies inside the stroked V.
     %% - triangle: the shaft ends inside the filled triangle, at least half-way into it,
-    %%   and far enough back that its full thickness is covered (clamped to `length`).
+    %%   and far enough back that its full thickness is covered (at most `length`).
+    %% For a head returned by `fit`, the retreat never exceeds half the last segment.
     val retreat: t -> length -> length -> length
-    %% Whether two points coincide exactly.
-    val same-point: point -> point -> bool
 end = struct
     type t =
         | Vee of length * length
         | Triangle of length * length
 
     let non-negative len = if len <' 0pt then 0pt else len
+    let abs-length len = if len <' 0pt then 0pt -' len else len
+    let min-length a b = if a <' b then a else b
+    let max-length a b = if a >' b then a else b
 
     let vee len width = Vee(non-negative len, non-negative width)
     let triangle len width = Triangle(non-negative len, non-negative width)
@@ -55,42 +75,77 @@ end = struct
             | Vee(len, width) -> (len, width)
             | Triangle(len, width) -> (len, width)
 
+    let with-dimensions head len width =
+        match head with
+            | Vee(_, _) -> Vee(len, width)
+            | Triangle(_, _) -> Triangle(len, width)
+
     let is-empty head =
         let (len, width) = dimensions head in
         not (len >' 0pt) || not (width >' 0pt)
 
-    let same-length a b = not (a <' b || a >' b)
-    let same-point (x1, y1) (x2, y2) = same-length x1 x2 && same-length y1 y2
-
-    %% Base corners of the head: the points at axial distance `len` behind the tip,
-    %% `width / 2` to either side of the axis.
-    let corners len width (tip-x, tip-y) from =
-        let theta = Geom.atan2-point (tip-x, tip-y) from in
-        let (ux, uy) = (cos theta, sin theta) in
+    %% Distance from the tip back to the vertex of the stroked V's centre line, such that the
+    %% outer corner of the mitre join lands on the tip: (thickness / 2) / sin(half-angle).
+    let vee-pullback len width thickness =
         let half = width *' 0.5 in
-        let (base-x, base-y) = (tip-x +' len *' ux, tip-y +' len *' uy) in
-            ((base-x -' half *' uy, base-y +' half *' ux), (base-x +' half *' uy, base-y -' half *' ux))
-
-    let render head (thickness, color) tip from =
-        if is-empty head || same-point tip from then []
-        else
-            match head with
-                | Vee(len, width) ->
-                    let (arm1, arm2) = corners len width tip from in
-                        [stroke thickness color (Gr.poly-line arm1 [tip; arm2])]
-                | Triangle(len, width) ->
-                    let (arm1, arm2) = corners len width tip from in
-                        [fill color (Gr.polygon arm1 [tip; arm2])]
+        let hyp = Point.distance (0pt, 0pt) (len, half) in
+            (thickness *' 0.5) *' (hyp /' half)
 
     let retreat head thickness offset =
         if is-empty head then 0pt
         else
+            let gap = abs-length offset in
             match head with
-                | Vee(len, width) -> offset *' (len /' (width *' 0.5))
+                | Vee(len, width) ->
+                    vee-pullback len width thickness +' gap *' (len /' (width *' 0.5))
                 | Triangle(len, width) ->
-                    let needed = (offset +' thickness *' 0.5) /' (width *' 0.5) in
-                    let candidate = len *' needed in
+                    let candidate = len *' ((gap +' thickness *' 0.5) /' (width *' 0.5)) in
                         if candidate <' len *' 0.5 then len *' 0.5
                         else if candidate >' len then len
                         else candidate
+
+    let fit thickness offset segment head =
+        if is-empty head then head
+        else
+            let gap = abs-length offset in
+            let (len, width) = dimensions head in
+            let reach = gap +' thickness *' 0.5 in
+            let width = max-length width (reach *' 2.) in
+            let half = width *' 0.5 in
+            let budget = segment *' 0.5 in
+            %% The largest length whose retreat stays within `budget`.
+            %% Vee: retreat <= thickness / 2 + len * reach / half (using hyp <= len + half).
+            %% Triangle: retreat = len * max(1/2, reach / half).
+            let cap =
+                if not (reach >' 0pt) then segment
+                else
+                    match head with
+                        | Vee(_, _) -> (budget -' thickness *' 0.5) *' (half /' reach)
+                        | Triangle(_, _) -> min-length (budget *' 2.) (budget *' (half /' reach)) in
+            let len = non-negative (min-length len (min-length segment cap)) in
+                with-dimensions head len width
+
+    %% Base corners of a head whose apex is `apex`: the points at axial distance `len`
+    %% behind the apex, `width / 2` to either side of the axis. `(ux, uy)` points backwards.
+    let corners len width (apex-x, apex-y) (ux, uy) =
+        let half = width *' 0.5 in
+        let (base-x, base-y) = (apex-x +' len *' ux, apex-y +' len *' uy) in
+            ((base-x -' half *' uy, base-y +' half *' ux), (base-x +' half *' uy, base-y -' half *' ux))
+
+    let render head (thickness, color) tip from =
+        if is-empty head || Point.equal tip from then []
+        else
+            let theta = Geom.atan2-point tip from in
+            let u = (cos theta, sin theta) in
+            match head with
+                | Vee(len, width) ->
+                    let pullback = vee-pullback len width thickness in
+                    let (tip-x, tip-y) = tip in
+                    let (ux, uy) = u in
+                    let apex = (tip-x +' pullback *' ux, tip-y +' pullback *' uy) in
+                    let (arm1, arm2) = corners len width apex u in
+                        [stroke thickness color (Gr.poly-line arm1 [apex; arm2])]
+                | Triangle(len, width) ->
+                    let (arm1, arm2) = corners len width tip u in
+                        [fill color (Gr.polygon arm1 [tip; arm2])]
 end

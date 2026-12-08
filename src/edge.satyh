@@ -11,11 +11,15 @@
 %% Arrowheads remain part of the edge geometry while styling is supplied separately:
 %% the arrowhead takes its color and thickness from the edge's stroke style.
 %%
-%% Arrow conventions:
-%% - The head is drawn at the last point, pointing away from the last *distinct* point
-%%   before it. If all points coincide, no head is drawn (and the shaft is degenerate).
-%% - The shaft stops `Arrowhead.retreat` short of the tip. If the last segment is shorter
-%%   than that, the shaft ends at the previous point instead; the head keeps its full size.
+%% Conventions:
+%% - Consecutive duplicate points are removed before any geometry is computed.
+%%   If fewer than two distinct points remain, nothing is drawn.
+%% - The arrowhead is drawn at the last point, pointing along the last segment. It is first
+%%   adapted with `Arrowhead.fit`: widened so that the shaft (both lines of a double arrow)
+%%   ends inside it, and shortened if the last segment is short, so that the shaft always
+%%   keeps at least half of the last segment and its end is oriented like the head.
+%% - The shaft stops `Arrowhead.retreat` short of the tip.
+%% - The sign of a double line's gap is irrelevant.
 %% - Edges ignore the fill component of the style.
 module Edge: sig
     type point-source
@@ -138,45 +142,46 @@ end = struct
     let stroke-paths style paths =
         List.fold-left (fun acc path -> List.append acc (Style.stroke-path style path)) [] paths
 
-    %% For a reversed point list `tip :: rest`, drops the copies of `tip` at the front of `rest`.
-    let-rec drop-copies tip rest =
-        match rest with
-            | pt :: tail -> if Arrowhead.same-point tip pt then drop-copies tip tail else rest
-            | [] -> []
+    %% Removes consecutive duplicate points. Zero-length segments have no direction, so all
+    %% edge geometry (offset lines, arrowhead orientation, shaft shortening) works on the result.
+    let-rec dedupe points =
+        match points with
+            | a :: (b :: rest) ->
+                if Point.equal a b then dedupe (b :: rest) else a :: dedupe (b :: rest)
+            | _ -> points
 
-    %% Splits the points into the tip and the reversed remaining points, starting at the
-    %% last point distinct from the tip. Returns None if there is no such point.
-    let split-tip points =
+    let resolve-path origin sources = dedupe (resolve-points origin sources)
+
+    %% The last segment `(tip, from)` of a deduplicated point list.
+    let last-segment points =
         match List.reverse points with
-            | tip :: rest ->
-                (match drop-copies tip rest with
-                    | [] -> None
-                    | distinct -> Some(tip, distinct))
-            | [] -> None
+            | tip :: (from :: _) -> Some(tip, from)
+            | _ -> None
 
+    %% Moves the last point `retreat` back along the last segment. A fitted arrowhead keeps the
+    %% retreat within half the last segment; the fallback (dropping the last point) is a guard.
     let shorten-shaft retreat points =
-        match split-tip points with
-            | None -> points
-            | Some((tip-x, tip-y), ((from-x, from-y) :: _ as distinct)) ->
+        match List.reverse points with
+            | (tip-x, tip-y) :: (((from-x, from-y) :: _) as rest) ->
                 if not (retreat >' 0pt) then points
                 else
                     let dist = Point.distance (tip-x, tip-y) (from-x, from-y) in
                         if retreat <' dist then
                             let ratio = retreat /' dist in
                             let end-point = (tip-x +' (from-x -' tip-x) *' ratio, tip-y +' (from-y -' tip-y) *' ratio) in
-                                List.reverse (end-point :: distinct)
-                        else List.reverse distinct
-            | Some(_, []) -> points
+                                List.reverse (end-point :: rest)
+                        else List.reverse rest
+            | _ -> points
 
-    let render-head style head points =
-        match (Style.stroke style, split-tip points) with
-            | (Some(stroke-setting), Some(tip, from :: _)) -> Arrowhead.render head stroke-setting tip from
-            | _ -> []
-
-    let stroke-thickness style =
-        match Style.stroke style with
-            | Some(thickness, _) -> thickness
-            | None -> 0pt
+    %% The shortened shaft points and the arrowhead graphics of an arrow whose shaft lines lie
+    %% `offset` away from the axis.
+    let arrow-parts style head offset points =
+        match (Style.stroke style, last-segment points) with
+            | (Some((thickness, _) as stroke-setting), Some(tip, from)) ->
+                let fitted = Arrowhead.fit thickness offset (Point.distance from tip) head in
+                let retreat = Arrowhead.retreat fitted thickness offset in
+                    (shorten-shaft retreat points, Arrowhead.render fitted stroke-setting tip from)
+            | _ -> (points, [])
 
     let render style edge origin =
         let render-line points =
@@ -184,25 +189,20 @@ end = struct
                 |> segments
                 |> stroke-paths style in
             match edge with
-                | Line sources -> render-line (resolve-points origin sources)
+                | Line sources -> render-line (resolve-path origin sources)
                 | Arrow(head, sources) ->
-                    let points = resolve-points origin sources in
-                    let retreat = Arrowhead.retreat head (stroke-thickness style) 0pt in
-                        List.append
-                            (render-line (shorten-shaft retreat points))
-                            (render-head style head points)
+                    let (shaft, head-graphics) = arrow-parts style head 0pt (resolve-path origin sources) in
+                        List.append (render-line shaft) head-graphics
                 | DoubleLine(gap, sources) ->
                     sources
-                        |> resolve-points origin
+                        |> resolve-path origin
                         |> double-paths gap
                         |> stroke-paths style
                 | DoubleArrow(head, gap, sources) ->
-                    let points = resolve-points origin sources in
-                    let retreat = Arrowhead.retreat head (stroke-thickness style) gap in
-                    let shaft =
-                        points
-                            |> shorten-shaft retreat
+                    let (shaft, head-graphics) = arrow-parts style head gap (resolve-path origin sources) in
+                    let shaft-graphics =
+                        shaft
                             |> double-paths gap
                             |> stroke-paths style in
-                        List.append shaft (render-head style head points)
+                        List.append shaft-graphics head-graphics
 end

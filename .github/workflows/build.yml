@@ -3,10 +3,15 @@ on: [push, pull_request]
 
 jobs:
   check-opam-sanity:
-    name: Check sanity of opam/Satyristes
+    name: Build and test (SATySFi ${{ matrix.satysfi }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The minimum version declared in satysfi-sakz.opam, and the newest available image.
+        satysfi: ["0.0.6", "0.0.11"]
     container:
-      image: amutake/satysfi:0.0.6
+      image: amutake/satysfi:${{ matrix.satysfi }}
     steps:
       - uses: actions/checkout@v6
       - name: Try install sakz
@@ -16,6 +21,15 @@ jobs:
           opam update
           opam pin add "file://${PWD}"
           satyrographos install -l sakz
+      - name: Run geometry tests
+        # A failing check aborts compilation with "geometry test failed: <name>".
+        run: |
+          export HOME=/root
+          eval $(opam env)
+          for f in tests/*.saty; do
+            echo "Running $f"
+            satysfi "$f"
+          done
       - name: Compile examples
         run: |
           export HOME=/root

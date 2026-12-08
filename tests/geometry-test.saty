@@ -1,0 +1,189 @@
+@require: base/path
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/arrowhead
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/shape
+@import: ../src/drawable
+@import: ../src/point
+
+%% Geometry regression tests.
+%% Every check is evaluated while the document is type-checked and evaluated;
+%% a failing check aborts compilation with a message naming it, so CI fails.
+%% Bounding boxes from `get-graphics-bbox` / `get-path-bbox` cover path geometry only
+%% (stroke thickness is not included), so the expected values below are exact.
+
+let eps = 0.01pt
+let near a b = (a -' b) <' eps && (b -' a) <' eps
+let at-most a b = a <' b +' eps
+let near-point (x1, y1) (x2, y2) = near x1 x2 && near y1 y2
+let near-box (p1, q1) (p2, q2) = near-point p1 p2 && near-point q1 q2
+
+let check name cond =
+    if cond then 1 else abort-with-message (`geometry test failed: ` ^ name)
+
+let min-length a b = if a <' b then a else b
+let max-length a b = if a >' b then a else b
+
+let graphics-bbox gs =
+    match gs with
+        | [] -> ((0pt, 0pt), (0pt, 0pt))
+        | g :: rest ->
+            List.fold-left
+                (fun ((x1, y1), (x2, y2)) g -> (
+                    let ((a1, b1), (a2, b2)) = get-graphics-bbox g in
+                        ((min-length x1 a1, min-length y1 b1), (max-length x2 a2, max-length y2 b2))))
+                (get-graphics-bbox g)
+                rest
+
+let origin = (0pt, 0pt)
+let pts ps = List.map Edge.point ps
+let render-edge style edge = Edge.render style edge origin
+let thin = Style.stroke-only 0.5pt Color.black
+
+let results = [
+
+    %% P1: the head of a double arrow is widened so that both shaft lines end inside it:
+    %% width >= 2 * gap + thickness.
+    check `double arrow: narrow triangle is widened`
+        (let gs = render-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 2mm) 2mm (pts [(0cm, 0cm); (4cm, 0cm)])) in
+        let ((_, y1), (_, y2)) = graphics-bbox gs in
+            near y2 (2mm +' 0.25pt) && near y1 (0pt -' 2mm -' 0.25pt));
+    check `double arrow: narrow vee is widened`
+        (let gs = render-edge thin (Edge.double-arrow-with (Arrowhead.vee 3mm 2mm) 2mm (pts [(0cm, 0cm); (4cm, 0cm)])) in
+        let ((_, y1), (_, y2)) = graphics-bbox gs in
+            near y2 (2mm +' 0.25pt) && near y1 (0pt -' 2mm -' 0.25pt));
+    check `double arrow: the sign of the gap is irrelevant`
+        (let draw gap = graphics-bbox (render-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 2mm) gap (pts [(0cm, 0cm); (4cm, 0cm)]))) in
+            near-box (draw 2mm) (draw (0pt -' 2mm)));
+    check `fit: width covers 2 * |offset| + thickness`
+        (let (_, width) = Arrowhead.dimensions (Arrowhead.fit 1pt (0pt -' 3mm) 5cm (Arrowhead.triangle 2mm 1mm)) in
+            near width (6mm +' 1pt));
+    check `fit: wide enough heads keep their width`
+        (let (len, width) = Arrowhead.dimensions (Arrowhead.fit 0.5pt 0.5mm 5cm (Arrowhead.triangle 3mm 4mm)) in
+            near len 3mm && near width 4mm);
+    check `fit: empty heads stay empty`
+        (let (len, _) = Arrowhead.dimensions (Arrowhead.fit 1pt 2mm 5cm (Arrowhead.triangle 0mm 3mm)) in
+            near len 0pt);
+
+    %% P2: consecutive duplicate points are removed before computing offsets.
+    check `double arrow: repeated interior point`
+        (let with-dup = render-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 4mm) 1mm (pts [(0cm, 0cm); (0cm, 2cm); (0cm, 2cm); (0cm, 4cm)])) in
+        let without = render-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 4mm) 1mm (pts [(0cm, 0cm); (0cm, 2cm); (0cm, 4cm)])) in
+            near-box (graphics-bbox with-dup) (graphics-bbox without)
+            && near-box (graphics-bbox with-dup) ((0pt -' 2mm, 0cm), (2mm, 4cm)));
+    check `double line: repeated points`
+        (let gs = render-edge thin (Edge.double-line 1mm (pts [(0cm, 0cm); (0cm, 0cm); (2cm, 0cm); (2cm, 0cm)])) in
+            near-box (graphics-bbox gs) ((0cm, 0pt -' 1mm), (2cm, 1mm)));
+    %% Without deduplication, the zero-length first segment is offset vertically,
+    %% moving the start of the offset lines below y = 0.
+    check `double line: repeated start point of a vertical line`
+        (let gs = render-edge thin (Edge.double-line 1mm (pts [(0cm, 0cm); (0cm, 0cm); (0cm, 2cm)])) in
+            near-box (graphics-bbox gs) ((0pt -' 1mm, 0cm), (1mm, 2cm)));
+    check `arrow: repeated end point`
+        (let gs = render-edge thin (Edge.arrow-with (Arrowhead.triangle 3mm 2mm) (pts [(0cm, 0cm); (2cm, 0cm); (2cm, 0cm)])) in
+            near-box (graphics-bbox gs) ((0cm, 0pt -' 1mm), (2cm, 1mm)));
+    check `arrow: coincident points draw nothing`
+        (List.length (render-edge thin (Edge.arrow-with (Arrowhead.triangle 3mm 2mm) (pts [(1cm, 1cm); (1cm, 1cm); (1cm, 1cm)]))) == 0);
+    check `double arrow: coincident points draw nothing`
+        (List.length (render-edge thin (Edge.double-arrow 1mm (pts [(1cm, 1cm); (1cm, 1cm)]))) == 0);
+    check `arrow: a single point draws nothing`
+        (List.length (render-edge thin (Edge.arrow (pts [(1cm, 1cm)]))) == 0);
+    check `arrow: no stroke draws nothing`
+        (List.length (render-edge (Style.fill-only Color.black) (Edge.arrow (pts [(0cm, 0cm); (1cm, 0cm)]))) == 0);
+
+    %% P2: short final segments shrink the head; the shaft keeps at least half of the last segment.
+    check `arrow: head never extends behind a short arrow's start`
+        (let gs = render-edge (Style.stroke-only 1.5pt Color.black) (Edge.arrow-with (Arrowhead.triangle 4mm 3mm) (pts [(0mm, 0mm); (1mm, 0mm)])) in
+        let ((x1, _), (x2, _)) = graphics-bbox gs in
+            near x1 0mm && near x2 1mm);
+    check `fit: retreat stays within half of the last segment`
+        (List.fold-left (fun acc (thickness, offset, segment, head) -> (
+            let fitted = Arrowhead.fit thickness offset segment head in
+            let (len, _) = Arrowhead.dimensions fitted in
+                acc && at-most (Arrowhead.retreat fitted thickness offset) (segment *' 0.5) && at-most len segment))
+            true
+            [
+                (0.5pt, 0pt, 0.1mm, Arrowhead.default);
+                (0.5pt, 0.55mm, 2mm, Arrowhead.default);
+                (1.5pt, 0pt, 1mm, Arrowhead.triangle 4mm 3mm);
+                (0.5pt, 0.5mm, 1mm, Arrowhead.triangle 3mm 3mm);
+                (2pt, 1mm, 2mm, Arrowhead.vee 3mm 5mm);
+                (2pt, 2mm, 1cm, Arrowhead.vee 4mm 1mm);
+                (0.5pt, 0pt, 5cm, Arrowhead.triangle 3mm 2mm);
+            ]);
+    check `fit: long segments keep the head unchanged`
+        (let (len, width) = Arrowhead.dimensions (Arrowhead.fit 0.5pt 0pt 5cm Arrowhead.default) in
+        let (len0, width0) = Arrowhead.dimensions Arrowhead.default in
+            near len len0 && near width width0);
+    check `bent double arrow: short last segment keeps its orientation`
+        (let gs = render-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 3mm) 0.5mm (pts [(0cm, 0cm); (0cm, 3cm); (2mm, 3cm)])) in
+        let ((x1, y1), (x2, y2)) = graphics-bbox gs in
+            near x2 2mm && at-most y2 (3cm +' 1.5mm) && near x1 (0pt -' 0.5mm) && near y1 0cm);
+
+    %% Vee heads: the outer point of the mitre lands on the tip, so the stroked V's centre line
+    %% ends (thickness / 2) / sin(half-angle) before it. Default head: half-angle 30 degrees.
+    check `arrow: default vee mitre lands on the tip`
+        (let gs = render-edge (Style.stroke-only 2pt Color.black) (Edge.arrow (pts [(0cm, 0cm); (2cm, 0cm)])) in
+        let ((_, _), (x2, _)) = graphics-bbox gs in
+            near x2 (2cm -' 2pt));
+
+    %% Block arrows.
+    check `block arrow: general outline`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 8mm 6mm (0cm, 0cm) (3cm, 0cm))) ((0cm, 0pt -' 4mm), (3cm, 4mm)));
+    check `block arrow: vertical orientation`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 8mm 6mm (0cm, 0cm) (0cm, 3cm))) ((0pt -' 4mm, 0cm), (4mm, 3cm)));
+    check `block arrow: diagonal orientation is symmetric`
+        (let ((x1, y1), (x2, y2)) = get-path-bbox (Shape.block-arrow 4mm 4mm 2mm (0cm, 0cm) (2cm, 2cm)) in
+            near (x2 -' x1) (y2 -' y1));
+    check `block arrow: zero head length is a rectangle`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 8mm 0mm (0cm, 0cm) (2cm, 0cm))) ((0cm, 0pt -' 2mm), (2cm, 2mm)));
+    check `block arrow: head narrower than the shaft is widened`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 2mm 3mm (0cm, 0cm) (2cm, 0cm))) ((0cm, 0pt -' 2mm), (2cm, 2mm)));
+    check `block arrow: head longer than the arrow leaves only the head`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 8mm 10mm (0mm, 0mm) (5mm, 0mm))) ((0mm, 0pt -' 4mm), (5mm, 4mm)));
+    check `block arrow: zero shaft width leaves only the head`
+        (near-box (get-path-bbox (Shape.block-arrow 0mm 8mm 5mm (0mm, 0mm) (2cm, 0mm))) ((15mm, 0pt -' 4mm), (2cm, 4mm)));
+    check `block arrow: negative dimensions are clamped`
+        (near-box (get-path-bbox (Shape.block-arrow (0mm -' 4mm) (0mm -' 8mm) (0mm -' 5mm) (0mm, 0mm) (2cm, 0mm))) ((0mm, 0mm), (0mm, 0mm)));
+    check `block arrow: coincident endpoints`
+        (near-box (get-path-bbox (Shape.block-arrow 4mm 8mm 3mm (1cm, 1cm) (1cm, 1cm))) ((1cm, 1cm), (1cm, 1cm)));
+
+    %% Drawables: paths and raw graphics follow the origin, shift, and attach.
+    check `of-path follows the origin`
+        (let gs = Drawable.render (Drawable.of-path thin (Gr.rectangle (0cm, 0cm) (1cm, 1cm))) (2cm, 3cm) in
+            near-box (graphics-bbox gs) ((2cm, 3cm), (3cm, 4cm)));
+    check `of-local-graphics follows the origin`
+        (let gs = Drawable.render (Drawable.of-local-graphics [stroke 1pt Color.black (Gr.line (0cm, 0cm) (1cm, 0cm))]) (2cm, 3cm) in
+            near-box (graphics-bbox gs) ((2cm, 3cm), (3cm, 3cm)));
+    check `of-graphics receives the origin`
+        (let gs = Drawable.render (Drawable.of-graphics (fun (x, y) -> [stroke 1pt Color.black (Gr.line (x, y) (x +' 1cm, y))])) (2cm, 3cm) in
+            near-box (graphics-bbox gs) ((2cm, 3cm), (3cm, 3cm)));
+    check `shift and attach compose`
+        (let node = Node.rectangle (5cm, 5cm) 2cm 2cm in
+        let d =
+            Drawable.of-path thin (Gr.rectangle (0cm, 0cm) (1cm, 1cm))
+                |> Drawable.shift 1cm 0cm
+                |> Drawable.attach node Anchor.north (0cm, 1cm) in
+            near-box (graphics-bbox (Drawable.render d origin)) ((6cm, 7cm), (7cm, 8cm)));
+]
+
+let passed = List.fold-left (fun acc n -> acc + n) 0 results
+
+let-inline ctx \passed-count = read-inline ctx (embed-string (arabic passed))
+
+in
+
+StdJa.document (|
+    title = { Geometry tests };
+    author = { SakZ };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { All \passed-count; geometry checks passed. }
+>
