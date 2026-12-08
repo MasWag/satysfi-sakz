@@ -1,0 +1,124 @@
+@require: base/context
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/content
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/scene
+
+let-math \system = ${\mathcal{S}}
+let-math \trace = ${\sigma}
+
+let blue = Color.rgb 0.2 0.4 0.8
+let light-blue = Color.rgb 0.9 0.94 1.0
+let light-orange = Color.rgb 1.0 0.93 0.82
+let light-green = Color.rgb 0.88 0.96 0.88
+
+let frame-style = Style.make (Some(0.5pt, blue)) (Some light-blue)
+
+let caption ctx pt it =
+    Node.text-block (Context.set-font-size 7pt ctx) pt [it] |> Drawable.of-node Style.none
+
+%% (1) Content-sized rectangular and rounded-rectangular nodes: the frame follows the text.
+let-inline ctx \sized-nodes =
+    let ctx = Context.set-font-size 9pt ctx in
+    let pad = Node.padding 2mm 1.2mm in
+    let a = Node.fit Node.rectangle pad (Content.of-inline ctx {Short}) (1.2cm, 1.2cm) in
+    let b = Node.fit Node.rectangle pad (Content.of-inline ctx {A considerably longer label}) (4.6cm, 1.2cm) in
+    let c = Node.fit (Node.rounded 2mm) pad (Content.of-inline ctx {Rounded}) (8.4cm, 1.2cm) in
+    let d = Node.fit (Node.rounded 1.5mm) pad (Content.of-lines ctx {| Two lines | of text |}) (10.5cm, 1.2cm) in
+    let drawables = [
+        Drawable.of-node frame-style a;
+        Drawable.of-node frame-style b;
+        Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-orange)) c;
+        Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-green)) d;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]);
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor b Anchor.east; Edge.anchor c Anchor.west]);
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor c Anchor.east; Edge.anchor d Anchor.west]);
+    ] in
+    inline-graphics 12cm 2.2cm 0pt (Scene.render ctx drawables)
+
+%% (2) Multiline Japanese text and mathematical formulas; height and depth are measured.
+let-inline ctx \japanese-math =
+    let ctx = Context.set-font-size 9pt ctx in
+    let pad = Node.padding 2.5mm 1.5mm in
+    let ja = Node.fit (Node.rounded 2mm) pad
+        (Content.of-lines ctx {| システム ${\system} を近似する | ミーリー機械を学習 | （能動的オートマトン学習） |})
+        (2.6cm, 1.6cm) in
+    let math = Node.fit Node.rectangle pad
+        (Content.of-lines ctx {| ${\system\paren{\trace} \neq \mathcal{M}\paren{\trace}} | ${\sum_{i = 0}^{n} x_i^2 \leq \frac{1}{2}} |})
+        (7.2cm, 1.6cm) in
+    let mixed = Node.fit Node.rectangle pad
+        (Content.of-lines ctx {| 反例 ${\trace} を発見 | depth: gyp |} |> Content.align-left)
+        (11cm, 1.6cm) in
+    let drawables = [
+        Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-orange)) ja;
+        Drawable.of-node frame-style math;
+        Drawable.of-node frame-style mixed;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor ja Anchor.east; Edge.anchor math Anchor.west]);
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor math Anchor.east; Edge.anchor mixed Anchor.west]);
+    ] in
+    inline-graphics 12.5cm 3.2cm 0pt (Scene.render ctx drawables)
+
+%% (3) Padding, minimum sizes, and alignment. The dashed box is the measured content box.
+let-inline ctx \padding-and-sizes =
+    let ctx = Context.set-font-size 9pt ctx in
+    let content = Content.of-lines ctx {| Padding | test |} in
+    let content-box (cx, cy) =
+        let (w, h) = Content.size content in
+            Drawable.of-graphics (fun (ox, oy) -> [
+                dashed-stroke 0.3pt (1.5pt, 1.5pt, 0pt) (Color.gray 0.5)
+                    (Gr.rectangle (ox +' cx -' w *' 0.5, oy +' cy -' h *' 0.5) (ox +' cx +' w *' 0.5, oy +' cy +' h *' 0.5));
+            ]) in
+    let row y specs =
+        List.mapi (fun i (options, label) -> (
+            let center = (1.2cm +' 2.5cm *' (float i), y) in
+            let node = Node.fit Node.rectangle options content center in
+                Drawable.group [
+                    Drawable.of-node frame-style node;
+                    content-box center;
+                    caption ctx (Node.anchor Anchor.south node |> (fun (x, yy) -> (x, yy -' 3mm))) label;
+                ])) specs in
+    let aligned y =
+        List.mapi (fun i (c, label) -> (
+            let center = (2cm +' 3.6cm *' (float i), y) in
+            let node = Node.fit Node.rectangle (Node.padding 2mm 1mm |> Node.with-min-size 2.8cm 0cm) c center in
+                Drawable.group [
+                    Drawable.of-node frame-style node;
+                    caption ctx (Node.anchor Anchor.south node |> (fun (x, yy) -> (x, yy -' 3mm))) label;
+                ])) [
+            (Content.of-lines ctx {| left | aligned text |} |> Content.align-left, {align-left});
+            (Content.of-lines ctx {| center | aligned text |}, {align-center (default)});
+            (Content.of-lines ctx {| right | aligned text |} |> Content.align-right, {align-right});
+        ] in
+    let drawables = List.append
+        (row 4.2cm [
+            (Node.padding 0mm 0mm, {padding 0});
+            (Node.padding 1mm 1mm, {padding 1mm});
+            (Node.padding 3mm 1mm, {padding 3mm x 1mm});
+            (Node.padding (0mm -' 2mm) (0mm -' 2mm), {negative: as 0});
+            (Node.padding 1mm 1mm |> Node.with-min-size 2.2cm 1.6cm, {min 22mm x 16mm});
+        ])
+        (aligned 1.3cm) in
+    inline-graphics 12cm 5.5cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Content node demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (1) Content-sized rectangular and rounded nodes. }
+    +p { \sized-nodes; }
+    +p { (2) Multiline Japanese text and mathematical formulas. }
+    +p { \japanese-math; }
+    +p { (3) Padding (the dashed box is the measured content), minimum sizes, and alignment. }
+    +p { \padding-and-sizes; }
+>

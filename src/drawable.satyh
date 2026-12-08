@@ -1,17 +1,43 @@
 @require: list
 @import: ./anchor
+@import: ./bounds
 @import: ./edge
 @import: ./node
 @import: ./point
+@import: ./point-source
 @import: ./style
 
 %% Renderable members of a scene.
 %% A drawable is one styled node, edge, path, attachment, group, or piece of raw graphics
-%% placed in a shared 2D coordinate space.
+%% placed in a shared 2D coordinate space, together with a way to compute its bounds.
 %%
-%% Coordinate convention: all geometry (nodes, edges, paths, shapes) is given in SakZ
-%% *local* coordinates. `render drawable origin` receives `origin`, the absolute position
-%% of the local point (0, 0), and translates everything by it.
+%% Coordinate convention: all geometry (nodes, edges, paths, shapes, point sources) is given in
+%% SakZ *local* coordinates. `render drawable origin` receives `origin`, the absolute position
+%% of the local point (0, 0), and translates everything by it exactly once. `bounds drawable
+%% origin` likewise returns *absolute* bounds for that origin; `local-bounds` uses origin (0, 0),
+%% which makes absolute and local coordinates coincide.
+%%
+%% Bounds semantics:
+%% - nodes: *layout bounds*, the node's bounding box (`Node.bounds`, including content and
+%%   padding), independent of the style; a node drawn with `Style.none` still has bounds;
+%% - edges, paths, and raw graphics: *geometric bounds* of what is actually drawn, i.e. the union
+%%   of `get-graphics-bbox` over the rendered graphics (paths as reported by SATySFi, text by
+%%   its typeset box). Nothing drawn (e.g. a `Style.none` edge) gives empty bounds;
+%% - groups: the union of their members (empty for an empty group);
+%% - `shift`, `at`, `attach`, `align`, `next-to`: the member's bounds at the moved origin.
+%% Stroke thickness is never included, so these are not painted bounds; use `Bounds.inflate`
+%% to over-approximate them (mitre joins can still exceed half the stroke width).
+%%
+%% Limitation: SATySFi's bounding-box primitives only take the end points of path segments into
+%% account, not Bezier control points or curve extremes. Geometric bounds of curved paths (and
+%% edges/graphics containing them) can therefore be too small where a curve bulges beyond its
+%% end points. Straight segments, text, and nodes (whose bounds are declared) are exact; circles,
+%% ellipses, and rounded rectangles are exact too, as their segment end points are their extremes.
+%% Use `with-bounds` to supply exact bounds where this matters.
+%%
+%% Raw graphics from `of-graphics` are measured by rendering them at the origin in question,
+%% so the rendering function need not be translation-invariant; `of-graphics-with-bounds`
+%% supplies bounds explicitly instead.
 module Drawable: sig
     type t
     val of-node: Style.t -> Node.t -> t
@@ -24,39 +50,108 @@ module Drawable: sig
     %% and is responsible for translating its output by it, e.g. with `Graphics.shift origin`
     %% or `Path.shift origin`.
     val of-graphics: (point -> graphics list) -> t
+    %% Like `of-graphics`, with an explicit bounds function: it receives the same origin and
+    %% returns absolute bounds.
+    val of-graphics-with-bounds: (point -> graphics list) -> (point -> Bounds.t) -> t
     %% Graphics already expressed in local coordinates; they are translated by the origin.
     val of-local-graphics: graphics list -> t
+    %% Replaces the bounds of a drawable by the given bounds in local coordinates (translated with
+    %% the origin), e.g. to give a curved path its exact extent.
+    val with-bounds: Bounds.t -> t -> t
     %% Translates a drawable by (dx, dy).
     val shift: length -> length -> t -> t
-    %% Places a drawable relative to an anchor of a node, plus an offset.
+    %% Moves the drawable's local origin to the (local) position of a point source.
+    val at: PointSource.t -> t -> t
+    %% `attach node anchor offset d` = `at (PointSource.shift dx dy (PointSource.anchor node anchor)) d`.
     val attach: Node.t -> Anchor.t -> point -> t -> t
     val group: t list -> t
+    %% `align anchor point d` moves `d` so that the anchor of its bounding box (bounding-box
+    %% semantics, see `Bounds.anchor`) lies at the local `point`. Drawables with empty bounds
+    %% are left unchanged.
+    val align: Anchor.t -> point -> t -> t
+    %% `next-to anchor gap reference d` moves `d` next to `reference`: beyond the point `anchor`
+    %% of the reference's bounding box, `gap` away along each axis on which that point is off
+    %% center, and touching it with the mirrored point of its own bounding box. For example
+    %% `next-to Anchor.east 2mm a b` puts `b` 2mm to the right of `a`, vertically centered, and
+    %% `next-to Anchor.north-east 2mm a b` puts the south-west corner of `b` 2mm right of and
+    %% 2mm above the north-east corner of `a`. Only `d` is returned (moved); combine with
+    %% `group`. If either bounds is empty, `d` is left unchanged.
+    val next-to: Anchor.t -> length -> t -> t -> t
     val render: t -> point -> graphics list
+    %% Absolute bounds for the given origin.
+    val bounds: t -> point -> Bounds.t
+    %% Bounds in local coordinates (= `bounds d (0pt, 0pt)`).
+    val local-bounds: t -> Bounds.t
 end = struct
-    type t = Drawable of (point -> graphics list)
+    type t = Drawable of (point -> graphics list) * (point -> Bounds.t)
 
     let render drawable =
         match drawable with
-            | Drawable(render) -> render
-    let of-node style node = Drawable(Node.render style node)
-    let of-edge style edge = Drawable(Edge.render style edge)
-    let of-path style path = Drawable(fun origin -> Style.paint style (shift-path origin path))
-    let of-graphics render-at = Drawable(render-at)
-    let of-local-graphics graphics = Drawable(fun origin -> List.map (shift-graphics origin) graphics)
+            | Drawable(render, _) -> render
 
-    let shift dx dy drawable =
-        Drawable(fun origin -> render drawable (Point.shift dx dy origin))
+    let bounds drawable =
+        match drawable with
+            | Drawable(_, bounds) -> bounds
+
+    let local-bounds drawable = bounds drawable (0pt, 0pt)
+
+    let of-graphics-with-bounds render-at bounds-at = Drawable(render-at, bounds-at)
+    let of-graphics render-at = Drawable(render-at, (fun origin -> Bounds.of-graphics (render-at origin)))
+    let of-local-graphics graphics = of-graphics (fun origin -> List.map (shift-graphics origin) graphics)
+
+    let with-bounds local drawable =
+        Drawable(render drawable, (fun (ox, oy) -> Bounds.shift ox oy local))
+
+    let of-node style node =
+        Drawable(Node.render style node, (fun (ox, oy) -> (
+            let (p, q) = Node.bounds node in
+                Bounds.shift ox oy (Bounds.of-corners p q))))
+    let of-edge style edge = of-graphics (Edge.render style edge)
+    let of-path style path = of-graphics (fun origin -> Style.paint style (shift-path origin path))
+
+    %% Renders and measures `drawable` at an origin computed from the actual origin.
+    let moved delta drawable =
+        Drawable(
+            (fun origin -> render drawable (delta origin)),
+            (fun origin -> bounds drawable (delta origin)))
+
+    let shift dx dy drawable = moved (Point.shift dx dy) drawable
+
+    let at source drawable =
+        let (dx, dy) = PointSource.resolve source in
+            shift dx dy drawable
 
     let attach target which (offset-x, offset-y) drawable =
-        Drawable(fun (origin-x, origin-y) ->
-            (let (anchor-x, anchor-y) = Node.anchor which target in
-            let anchor-origin = Point.shift anchor-x anchor-y (origin-x, origin-y) in
-            render drawable (Point.shift offset-x offset-y anchor-origin)))
+        at (PointSource.shift offset-x offset-y (PointSource.anchor target which)) drawable
 
     let group drawables =
-        Drawable(fun origin ->
-            List.fold-left
-                (fun acc drawable -> List.append acc (render drawable origin))
-                []
-                drawables)
+        Drawable(
+            (fun origin -> List.fold-left (fun acc d -> List.append acc (render d origin)) [] drawables),
+            (fun origin -> Bounds.union-all (List.map (fun d -> bounds d origin) drawables)))
+
+    %% The origin at which `drawable` must be drawn so that the box point `which` of its bounds
+    %% (measured at `origin`) lands at the absolute point `(tx, ty)`.
+    let aligned-origin which (tx, ty) drawable (ox, oy) =
+        match Bounds.anchor which (bounds drawable (ox, oy)) with
+            | None -> (ox, oy)
+            | Some((ax, ay)) -> (ox +' tx -' ax, oy +' ty -' ay)
+
+    let align which (px, py) drawable =
+        moved (fun (ox, oy) -> aligned-origin which (ox +' px, oy +' py) drawable (ox, oy)) drawable
+
+    %% Anchor points come from trigonometry, so "on the center line" means within a tolerance.
+    let negligible len = not (len <' (0pt -' 0.001pt) || len >' 0.001pt)
+    let sign len = if negligible len then 0. else if len <' 0pt then 0. -. 1. else 1.
+    let fraction a lo hi = if negligible (hi -' lo) then 0.5 else (a -' lo) /' (hi -' lo)
+
+    let next-to which gap reference drawable =
+        moved (fun origin -> (
+            match (Bounds.corners (bounds reference origin), Bounds.anchor which (bounds reference origin)) with
+                | (Some(((x0, y0), (x1, y1))), Some((ax, ay))) ->
+                    let cx = (x0 +' x1) *' 0.5 in
+                    let cy = (y0 +' y1) *' 0.5 in
+                    let target = (ax +' gap *' (sign (ax -' cx)), ay +' gap *' (sign (ay -' cy))) in
+                    let mirrored = Anchor.relative (1. -. fraction ax x0 x1) (1. -. fraction ay y0 y1) in
+                        aligned-origin mirrored target drawable origin
+                | _ -> origin)) drawable
 end

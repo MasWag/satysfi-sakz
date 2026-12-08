@@ -1,0 +1,99 @@
+@require: pervasives
+@require: list
+
+%% Typeset content measured with SATySFi's own metrics, for content-sized nodes.
+%%
+%% Content is a list of lines, each an `inline-boxes` value typeset by SATySFi (`read-inline`).
+%% Lines are stacked top to bottom: each line occupies its natural height above and its natural
+%% depth below its baseline (`get-natural-metrics`), and consecutive lines are separated by the
+%% line gap (between the depth of one line and the height of the next). Hence
+%%
+%%     width  = the largest natural width of a line
+%%     height = sum of (height + depth) over the lines + gap * (number of lines - 1)
+%%
+%% Empty content (no lines) measures 0 x 0. An empty line has zero width, height and depth but
+%% still takes part in the stacking. Lines are aligned within the content box by their natural
+%% width (left, centered, or right). Measurement and rendering use the same layout function,
+%% so the drawn text always lies inside the measured box.
+module Content: sig
+    type t
+    val empty: t
+    %% One `inline-boxes` value per line.
+    val of-boxes: inline-boxes list -> t
+    %% `of-lines ctx lines` typesets each inline text as one line.
+    val of-lines: context -> inline-text list -> t
+    %% A single line.
+    val of-inline: context -> inline-text -> t
+    val align-left: t -> t
+    val align-center: t -> t
+    val align-right: t -> t
+    %% Space between the depth of a line and the height of the next one (default 0.75mm).
+    val with-line-gap: length -> t -> t
+    val width: t -> length
+    val height: t -> length
+    %% `(width, height)`.
+    val size: t -> length * length
+    %% `render content center` draws the content with its box centered at `center`.
+    val render: t -> point -> graphics list
+end = struct
+    %% Lines with their metrics (inline boxes, width, height, depth), alignment fraction
+    %% (0 = left, 0.5 = center, 1 = right), and line gap.
+    type t = Content of (inline-boxes * length * length * length) list * float * length
+
+    let default-gap = 0.75mm
+
+    let measure ib =
+        let (w, h, d) = get-natural-metrics ib in
+            (ib, w, h, d)
+
+    let empty = Content([], 0.5, default-gap)
+    let of-boxes ibs = Content(List.map measure ibs, 0.5, default-gap)
+    let of-lines ctx its = of-boxes (List.map (read-inline ctx) its)
+    let of-inline ctx it = of-boxes [read-inline ctx it]
+
+    let with-align a content =
+        match content with
+            | Content(lines, _, gap) -> Content(lines, a, gap)
+    let align-left = with-align 0.
+    let align-center = with-align 0.5
+    let align-right = with-align 1.
+    let with-line-gap gap content =
+        match content with
+            | Content(lines, a, _) -> Content(lines, a, gap)
+
+    let max-length a b = if a >' b then a else b
+
+    let width content =
+        match content with
+            | Content(lines, _, _) -> List.fold-left (fun acc (_, w, _, _) -> max-length acc w) 0pt lines
+
+    let height content =
+        match content with
+            | Content([], _, _) -> 0pt
+            | Content(lines, _, gap) ->
+                let (total, count) = List.fold-left (fun (acc, n) (_, _, h, d) -> (acc +' h +' d, n + 1)) (0pt, 0) lines in
+                    total +' gap *' (float (count - 1))
+
+    let size content = (width content, height content)
+
+    %% The single layout function: the left end of each line's baseline, for a box centered at
+    %% `(cx, cy)`.
+    let layout content (cx, cy) =
+        match content with
+            | Content(lines, a, gap) ->
+                let w-box = width content in
+                let top = cy +' height content *' 0.5 in
+                let left = cx -' w-box *' 0.5 in
+                let (_, placed) =
+                    List.fold-left
+                        (fun (acc, placed) (ib, w, h, d) -> (
+                            let baseline = top -' acc -' h in
+                            let x = left +' (w-box -' w) *' a in
+                                (acc +' h +' d +' gap, (ib, (x, baseline)) :: placed)))
+                        (0pt, [])
+                        lines in
+                    List.reverse placed
+
+    let render content center =
+        List.map (fun (ib, pt) -> draw-text pt ib) (layout content center)
+end

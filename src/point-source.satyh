@@ -1,0 +1,50 @@
+@require: pervasives
+@import: ./anchor
+@import: ./node
+@import: ./point
+
+%% Symbolic positions: explicit points, node anchors, and translations of either.
+%%
+%% Point sources are used by edges (`Edge.line` etc.) and by `Drawable.at`, and can be resolved
+%% directly. They are values, not references: an anchor source stores the node itself.
+%%
+%% Coordinates: `resolve` returns *local* SakZ coordinates (the same space in which nodes and
+%% paths are defined). `resolve-at origin` returns the *absolute* position when the local origin
+%% is drawn at `origin`, i.e. `origin + resolve source`. Rendering code translates exactly once,
+%% by calling `resolve-at` (or adding the origin itself) and never both.
+module PointSource: sig
+    type t
+    val point: point -> t
+    val anchor: Node.t -> Anchor.t -> t
+    %% Translations; consecutive shifts are merged.
+    val shift: length -> length -> t -> t
+    val shift-x: length -> t -> t
+    val shift-y: length -> t -> t
+    %% The position in local coordinates.
+    val resolve: t -> point
+    %% The absolute position for a local origin drawn at the given point.
+    val resolve-at: point -> t -> point
+end = struct
+    type t =
+        | Fixed of point
+        | AnchorOf of Node.t * Anchor.t
+        | Shifted of length * length * t
+
+    let point pt = Fixed(pt)
+    let anchor node which = AnchorOf(node, which)
+
+    let shift dx dy source =
+        match source with
+            | Shifted(dx0, dy0, base) -> Shifted(dx0 +' dx, dy0 +' dy, base)
+            | _ -> Shifted(dx, dy, source)
+    let shift-x dx source = shift dx 0pt source
+    let shift-y dy source = shift 0pt dy source
+
+    let-rec resolve source =
+        match source with
+            | Fixed(pt) -> pt
+            | AnchorOf(node, which) -> Node.anchor which node
+            | Shifted(dx, dy, base) -> Point.shift dx dy (resolve base)
+
+    let resolve-at (ox, oy) source = Point.shift ox oy (resolve source)
+end

@@ -1,0 +1,139 @@
+@require: base/context
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/content
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/arrowhead
+@import: ../src/drawable
+@import: ../src/scene
+
+let blue = Color.rgb 0.2 0.4 0.8
+let red = Color.rgb 0.8 0.2 0.2
+let green = Color.rgb 0.2 0.6 0.3
+let light-blue = Color.rgb 0.9 0.94 1.0
+let light-orange = Color.rgb 1.0 0.93 0.82
+let light-green = Color.rgb 0.88 0.96 0.88
+
+let caption ctx pt it =
+    Node.text-block (Context.set-font-size 7pt ctx) pt [it] |> Drawable.of-node Style.none
+
+let abs-float x = if (1pt *' x) <' 0pt then 0. -. x else x
+
+%% A user-defined diamond: outline path, bounding box, and an analytic border
+%% (the ray at angle t leaves |x|/a + |y|/b = 1 at distance 1 / (|cos t|/a + |sin t|/b)).
+let diamond (cx, cy) width height =
+    let a = width *' 0.5 in
+    let b = height *' 0.5 in
+    let outline = Gr.polygon (cx +' a, cy) [(cx, cy +' b); (cx -' a, cy); (cx, cy -' b)] in
+    let border deg =
+        let t = deg *. math-pi /. 180. in
+        let (ux, uy) = (cos t, sin t) in
+        let r = 1. /. (abs-float ux /. (a /' 1pt) +. abs-float uy /. (b /' 1pt)) in
+            (cx +' 1pt *' (r *. ux), cy +' 1pt *' (r *. uy)) in
+        Node.custom (cx, cy) ((cx -' a, cy -' b), (cx +' a, cy +' b)) [outline]
+            |> Node.with-border border
+
+%% A content-sized "tag": a rectangle with a pointed east end, plus named anchors.
+%% As a `fit` shape it receives the padded content size; the point extends beyond it.
+let tag (cx, cy) width height =
+    let x0 = cx -' width *' 0.5 in
+    let x1 = cx +' width *' 0.5 in
+    let y0 = cy -' height *' 0.5 in
+    let y1 = cy +' height *' 0.5 in
+    let tip = (x1 +' height *' 0.5, cy) in
+    let outline = Gr.polygon (x0, y0) [(x1, y0); tip; (x1, y1); (x0, y1)] in
+        Node.custom (cx, cy) ((x0, y0), (x1 +' height *' 0.5, y1)) [outline; Gr.circle (x1, cy) 0.6mm]
+            |> Node.with-anchor `tip` tip
+            |> Node.with-anchor `hole` (x1, cy)
+
+%% (4) Custom geometries with user-defined borders and anchors.
+let-inline ctx \custom-shapes =
+    let ctx = Context.set-font-size 9pt ctx in
+    let pad = Node.padding 1.5mm 1mm in
+    let d1 = diamond (1.5cm, 2.2cm) 2.4cm 1.6cm in
+    %% A content-sized diamond: a diamond enclosing a w x h box needs width 2w and height 2h.
+    let d2 = Node.fit (fun c w h -> diamond c (w *' 2.) (h *' 2.)) pad (Content.of-inline ctx {decide?}) (5cm, 2.2cm) in
+    let t1 = Node.fit tag pad (Content.of-inline ctx {price tag}) (8.6cm, 2.2cm) in
+    let marker color pt = Drawable.of-path (Style.fill-only color) (Gr.circle pt 0.5mm) in
+    let drawables = [
+        Drawable.of-node (Style.make (Some(0.6pt, blue)) (Some light-blue)) d1;
+        Drawable.of-node (Style.make (Some(0.6pt, blue)) (Some light-blue)) d2;
+        Drawable.of-node (Style.make (Some(0.6pt, Color.black)) (Some light-orange)) t1;
+        %% compass anchors of the user diamond lie on its border
+        marker red (Node.anchor Anchor.north-east d1);
+        marker red (Node.anchor Anchor.south-west d1);
+        marker red (Node.anchor (Anchor.direction 160.) d1);
+        marker green (Node.anchor (Anchor.named `tip`) t1);
+        marker green (Node.anchor (Anchor.named `hole`) t1);
+        caption ctx (1.5cm, 0.9cm) {NE, SW, 160deg on the border};
+        caption ctx (5cm, 0.9cm) {content-sized diamond};
+        caption ctx (8.6cm, 0.9cm) {named anchors tip, hole};
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor d1 Anchor.north-east; Edge.anchor d2 Anchor.north-west]);
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor d2 Anchor.east; Edge.anchor t1 Anchor.west]);
+        Drawable.of-edge Style.default (Edge.arrow-with (Arrowhead.triangle 2mm 1.6mm) [
+            Edge.anchor t1 (Anchor.named `tip`); Edge.point (11.5cm, 2.2cm);
+        ]);
+    ] in
+    inline-graphics 12cm 3.4cm 0pt (Scene.render ctx drawables)
+
+%% (5) Boundary anchors versus bounding-box anchors, and connections between new anchors.
+let-inline ctx \anchor-semantics =
+    let ctx = Context.set-font-size 9pt ctx in
+    let circle = Node.circle (1.8cm, 2.4cm) 1cm in
+    let ellipse = Node.ellipse (6cm, 2.4cm) 1.6cm 0.8cm in
+    let rounded = Node.rounded-rectangle (10cm, 2.4cm) 2.4cm 1.4cm 4mm in
+    let bbox-of node =
+        let ((x0, y0), (x1, y1)) = Node.bounds node in
+            Drawable.of-graphics (fun (ox, oy) -> [
+                dashed-stroke 0.3pt (1.5pt, 1.5pt, 0pt) (Color.gray 0.5)
+                    (Gr.rectangle (ox +' x0, oy +' y0) (ox +' x1, oy +' y1));
+            ]) in
+    let on-border node which = Drawable.of-path (Style.fill-only red) (Gr.circle (Node.anchor which node) 0.55mm) in
+    let on-box node which =
+        let (x, y) = Node.anchor which node in
+            Drawable.of-path (Style.fill-only blue) (Gr.rectangle (x -' 0.5mm, y -' 0.5mm) (x +' 0.5mm, y +' 0.5mm)) in
+    let compass = [Anchor.north-east; Anchor.north-west; Anchor.south-east; Anchor.south-west; Anchor.north; Anchor.east] in
+    let corners = [Anchor.relative 1. 1.; Anchor.relative 0. 1.; Anchor.relative 1. 0.; Anchor.relative 0. 0.] in
+    let directions = List.map (fun i -> Anchor.direction (30. *. float i)) [0; 1; 2; 3; 4; 5; 6; 7; 8; 9; 10; 11] in
+    let style = Style.make (Some(0.5pt, Color.black)) (Some light-green) in
+    let drawables = List.concat [
+        [
+            Drawable.of-node style circle;
+            Drawable.of-node style ellipse;
+            Drawable.of-node style rounded;
+            bbox-of circle; bbox-of ellipse; bbox-of rounded;
+        ];
+        List.map (on-border circle) compass;
+        List.map (on-box circle) corners;
+        List.map (on-border ellipse) directions;
+        List.map (on-border rounded) (List.append compass [Anchor.direction 20.; Anchor.direction 200.]);
+        List.map (on-box rounded) corners;
+        [
+            caption ctx (1.8cm, 0.9cm) {circle: compass (dots), relative corners (squares)};
+            caption ctx (6cm, 0.9cm) {ellipse: direction every 30deg};
+            caption ctx (10cm, 0.9cm) {rounded rectangle: corners on the arcs};
+            Drawable.of-edge (Style.stroke-only 0.5pt red) (Edge.arrow [Edge.anchor circle Anchor.north-east; Edge.anchor ellipse Anchor.north-west]);
+            Drawable.of-edge (Style.stroke-only 0.5pt red) (Edge.arrow [Edge.anchor ellipse (Anchor.direction 330.); Edge.anchor rounded Anchor.south-west]);
+            Drawable.of-edge (Style.stroke-only 0.5pt blue) (Edge.arrow [Edge.anchor circle (Anchor.relative 1. 0.); Edge.anchor ellipse Anchor.south-west]);
+        ];
+    ] in
+    inline-graphics 12cm 3.8cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Custom node demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (4) Custom node geometries with user-defined borders and named anchors. }
+    +p { \custom-shapes; }
+    +p { (5) Anchors on the boundary (red dots) versus on the bounding box (blue squares), and edges between the new anchors. }
+    +p { \anchor-semantics; }
+>

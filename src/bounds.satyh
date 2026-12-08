@@ -1,0 +1,99 @@
+@require: pervasives
+@require: list
+@import: ./anchor
+
+%% Axis-aligned bounding boxes, possibly empty.
+%%
+%% A `Bounds.t` is either empty or a box `((x-min, y-min), (x-max, y-max))`. It carries no
+%% information about how it was obtained; see `Drawable.bounds` for what the bounds of each kind
+%% of drawable mean (layout bounds for nodes, geometric bounds for everything else).
+%% Stroke thickness is never included; `inflate` can be used to over-approximate it by hand.
+module Bounds: sig
+    type t
+    val empty: t
+    %% The box spanned by two opposite corners, given in any order.
+    val of-corners: point -> point -> t
+    %% The union of `get-graphics-bbox` over the graphics (empty for an empty list).
+    %% Note that SATySFi only considers the end points of path segments, not Bezier control
+    %% points, so curves bulging beyond their end points are not fully covered.
+    val of-graphics: graphics list -> t
+    val union: t -> t -> t
+    val union-all: t list -> t
+    val shift: length -> length -> t -> t
+    %% Grows a non-empty box by `margin` on every side (shrinks it for a negative margin,
+    %% never below a single point). Empty bounds stay empty.
+    val inflate: length -> t -> t
+    val is-empty: t -> bool
+    val corners: t -> (point * point) option
+    %% Width and height; 0 for empty bounds.
+    val width: t -> length
+    val height: t -> length
+    %% The anchor of a non-empty box, using bounding-box semantics: the box is its own boundary
+    %% and its center is the reference point. `None` for empty bounds.
+    val anchor: Anchor.t -> t -> point option
+end = struct
+    type t =
+        | Empty
+        | Box of point * point
+
+    let min-length a b = if a <' b then a else b
+    let max-length a b = if a >' b then a else b
+
+    let empty = Empty
+    let of-corners (x0, y0) (x1, y1) =
+        Box((min-length x0 x1, min-length y0 y1), (max-length x0 x1, max-length y0 y1))
+
+    let union a b =
+        match (a, b) with
+            | (Empty, _) -> b
+            | (_, Empty) -> a
+            | (Box((ax0, ay0), (ax1, ay1)), Box((bx0, by0), (bx1, by1))) ->
+                Box((min-length ax0 bx0, min-length ay0 by0), (max-length ax1 bx1, max-length ay1 by1))
+
+    let union-all bs = List.fold-left union Empty bs
+
+    let of-graphics gs =
+        List.fold-left (fun acc g -> (let (p, q) = get-graphics-bbox g in union acc (of-corners p q))) Empty gs
+
+    let shift dx dy b =
+        match b with
+            | Empty -> Empty
+            | Box((x0, y0), (x1, y1)) -> Box((x0 +' dx, y0 +' dy), (x1 +' dx, y1 +' dy))
+
+    let inflate margin b =
+        match b with
+            | Empty -> Empty
+            | Box((x0, y0), (x1, y1)) ->
+                let cx = (x0 +' x1) *' 0.5 in
+                let cy = (y0 +' y1) *' 0.5 in
+                    Box((min-length cx (x0 -' margin), min-length cy (y0 -' margin)),
+                        (max-length cx (x1 +' margin), max-length cy (y1 +' margin)))
+
+    let is-empty b =
+        match b with
+            | Empty -> true
+            | Box(_, _) -> false
+
+    let corners b =
+        match b with
+            | Empty -> None
+            | Box(p, q) -> Some((p, q))
+
+    let width b =
+        match b with
+            | Empty -> 0pt
+            | Box((x0, _), (x1, _)) -> x1 -' x0
+
+    let height b =
+        match b with
+            | Empty -> 0pt
+            | Box((_, y0), (_, y1)) -> y1 -' y0
+
+    let anchor which b =
+        match b with
+            | Empty -> None
+            | Box((x0, y0), (x1, y1)) ->
+                let center = ((x0 +' x1) *' 0.5, (y0 +' y1) *' 0.5) in
+                let bbox = ((x0, y0), (x1, y1)) in
+                    Some(Anchor.resolve center bbox (Anchor.box-border center bbox) (fun _ -> None) which)
+end

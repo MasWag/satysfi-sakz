@@ -2,6 +2,7 @@
 @require: gr
 @require: list
 @require: stdja
+@require: base/context
 
 @require: sakz/anchor
 @require: sakz/arrowhead
@@ -12,6 +13,9 @@
 @require: sakz/drawable
 @require: sakz/point
 @require: sakz/scene
+@require: sakz/bounds
+@require: sakz/content
+@require: sakz/point-source
 
 %% Integration test for the *installed* package: it loads SakZ with `@require: sakz/...`
 %% (as downstream documents do) instead of importing `../src`. It needs SakZ to be installed,
@@ -20,6 +24,7 @@
 
 let eps = 0.01pt
 let near a b = (a -' b) <' eps && (b -' a) <' eps
+let near-point (x1, y1) (x2, y2) = near x1 x2 && near y1 y2
 let near-box ((x1, y1), (x2, y2)) ((a1, b1), (a2, b2)) =
     near x1 a1 && near y1 b1 && near x2 a2 && near y2 b2
 
@@ -56,6 +61,19 @@ let results = [
         (near-box (bbox-of (Drawable.render attached (0pt, 0pt))) ((3cm, 1cm -' 2mm), (4cm, 1cm +' 2mm)));
     check `Point.equal`
         (Point.equal (1cm, 2cm) (Point.shift 0.5cm 1cm (0.5cm, 1cm)));
+    check `Anchor and Node.custom`
+        (let n = Node.custom (0cm, 0cm) ((0cm -' 1cm, 0cm -' 1cm), (1cm, 1cm)) [] |> Node.with-anchor `tip` (2cm, 0cm) in
+            near-box (Node.bounds n) ((0cm -' 1cm, 0cm -' 1cm), (1cm, 1cm))
+            && near-point (Node.anchor (Anchor.named `tip`) n) (2cm, 0cm)
+            && near-point (Node.anchor Anchor.north-east (Node.rectangle (0cm, 0cm) 2cm 2cm)) (1cm, 1cm));
+    check `PointSource`
+        (near-point (PointSource.resolve-at (1cm, 1cm) (PointSource.anchor node Anchor.west |> PointSource.shift-x 1mm)) (2.1cm, 2cm));
+    check `Bounds and Drawable.next-to`
+        (let a = Drawable.of-node Style.none (Node.rectangle (0cm, 0cm) 2cm 2cm) in
+        let b = Drawable.of-node Style.none (Node.rectangle (5cm, 5cm) 1cm 1cm) |> Drawable.next-to Anchor.east 1mm a in
+            (match Bounds.corners (Drawable.local-bounds b) with
+                | Some(box) -> near-box box ((1.1cm, 0cm -' 0.5cm), (2.1cm, 0.5cm))
+                | None -> false));
     check `Drawable.group renders every member`
         (List.length (Drawable.render (Drawable.group drawables) (0pt, 0pt)) > 5);
 ]
@@ -66,6 +84,14 @@ let-inline ctx \passed-count = read-inline ctx (embed-string (arabic passed))
 
 let-inline ctx \scene = inline-graphics 5cm 3cm 0pt (Scene.render ctx drawables)
 
+let-inline ctx \content-check =
+    let c = Content.of-lines ctx {| content | sized gy |} in
+    let (w, h) = Content.size c in
+    let n = Node.fit (Node.rounded 1mm) (Node.padding 1mm 1mm) c (0cm, 0cm) in
+    let ok = near-box (Node.bounds n) ((0pt -' w *' 0.5 -' 1mm, 0pt -' h *' 0.5 -' 1mm), (w *' 0.5 +' 1mm, h *' 0.5 +' 1mm)) in
+    let _ = check `Content and Node.fit` ok in
+        read-inline ctx {Content check passed.}
+
 in
 
 StdJa.document (|
@@ -75,5 +101,6 @@ StdJa.document (|
     show-toc = false;
 |) '<
     +p { All \passed-count; installed package checks passed. }
+    +p { \content-check; }
     +p { \scene; }
 >
