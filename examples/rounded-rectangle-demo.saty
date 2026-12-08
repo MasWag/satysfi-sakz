@@ -1,11 +1,16 @@
 @require: base/context
 @require: gr
 @require: list
-@require: picture
 @require: stdja
 
 @import: ../src/anchor
 @import: ../src/node
+@import: ../src/style
+
+%% Same as `\picture` from the `picture` package, but passes the context itself.
+let-inline ctx \local-picture wid hgt diagf =
+    inline-graphics wid hgt 0cm (fun origin -> List.map (shift-graphics origin) (diagf ctx))
+in
 
 StdJa.document (|
     title = { Rounded rectangle demo };
@@ -14,7 +19,7 @@ StdJa.document (|
     show-toc = false;
 |) '<
     +p {
-        \picture(12cm)(4.8cm)(fun info -> (
+        \local-picture(12cm)(4.8cm)(fun info -> (
             let stroke-color = Color.black in
             let fill-color = Color.rgb 0.88 0.95 1.0 in
             let sharp = Node.rectangle (2.0cm, 2.9cm) 2.4cm 1.2cm in
@@ -56,10 +61,9 @@ StdJa.document (|
                         |> line-to (x +' clamped-radius, y +' 1.2cm)
                         |> bezier-to (x +' t, y +' 1.2cm) (x, y +' 1.2cm -' t) (x, y +' 1.2cm -' clamped-radius)
                         |> close-with-line in
-            let sharp-label = Picture.node info (2.0cm, 2.9cm) {sharp} in
-            let rounded-label = Picture.node info (6.0cm, 2.9cm) {rounded 4mm} in
-            let clamped-label = Picture.node info (10.0cm, 2.9cm) {requested 10mm} in
-            let clamp-note = Picture.node info (10.0cm, 0.95cm) {clamped to 6mm (half of height)} in
+            %% SakZ text nodes. (`Picture.node` queries the math axis height, which makes
+            %% SATySFi 0.0.6 embed a math font without any glyphs and fail.)
+            let label pt it = Node.render Style.none (Node.text-block info pt [it]) (0pt, 0pt) in
                 List.concat [
                     [
                         fill fill-color sharp-path;
@@ -69,10 +73,10 @@ StdJa.document (|
                         fill fill-color clamped-path;
                         stroke 0.5pt stroke-color clamped-path;
                     ];
-                    Picture.draw-node sharp-label;
-                    Picture.draw-node rounded-label;
-                    Picture.draw-node clamped-label;
-                    Picture.draw-node clamp-note;
+                    label (2.0cm, 2.9cm) {sharp};
+                    label (6.0cm, 2.9cm) {rounded 4mm};
+                    label (10.0cm, 2.9cm) {requested 10mm};
+                    label (10.0cm, 0.95cm) {clamped to 6mm (half of height)};
                     Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (2.0cm, 4.2cm) (Node.anchor Anchor.north sharp);
                     Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (6.0cm, 4.2cm) (Node.anchor Anchor.north rounded);
                     Gr.arrow 0.5pt stroke-color 3mm 3mm 1.5mm (10.0cm, 4.2cm) (Node.anchor Anchor.north clamped);
