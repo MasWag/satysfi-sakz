@@ -1,0 +1,193 @@
+@require: base/context
+@require: base/path
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/arrowhead
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/point
+@import: ../src/scene
+
+let blue = Color.rgb 0.2 0.4 0.8
+let light-blue = Color.rgb 0.86 0.92 1.0
+let orange = Color.rgb 0.95 0.55 0.15
+let light-orange = Color.rgb 1.0 0.9 0.78
+let green = Color.rgb 0.2 0.6 0.3
+let light-green = Color.rgb 0.85 0.95 0.85
+
+let label ctx pt it =
+    Node.text-block ctx pt [it] |> Drawable.of-node Style.none
+
+%% (1) Open paths consisting of multiple line segments.
+let-inline ctx \open-paths =
+    let ctx = Context.set-font-size 8pt ctx in
+    let zigzag = Gr.poly-line (0.5cm, 0.5cm) [
+        (1.5cm, 2cm); (2.5cm, 0.5cm); (3.5cm, 2cm); (4.5cm, 0.5cm);
+    ] in
+    let staircase =
+        Path.start (5.5cm, 0.5cm)
+            |> Path.line-to (6.5cm, 0.5cm)
+            |> Path.line-to (6.5cm, 1.2cm)
+            |> Path.line-to (7.5cm, 1.2cm)
+            |> Path.line-to (7.5cm, 1.9cm)
+            |> Path.line-to (8.5cm, 1.9cm)
+            |> Path.terminate in
+    let drawables = [
+        Drawable.of-path (Style.stroke-only 1pt blue) zigzag;
+        Drawable.of-path (Style.stroke-only 1pt orange) staircase;
+        label ctx (2.5cm, 2.4cm) {Gr.poly-line};
+        label ctx (7cm, 2.4cm) {Path.line-to chain};
+    ] in
+    inline-graphics 9cm 2.7cm 0pt (Scene.render ctx drawables)
+
+%% (2) Filled and stroked polygons.
+let-inline ctx \polygons =
+    let ctx = Context.set-font-size 8pt ctx in
+    let triangle = Gr.polygon (0.5cm, 0.5cm) [(2.5cm, 0.5cm); (1.5cm, 2.2cm)] in
+    let star-point i =
+        let r = if i mod 2 == 0 then 0.9cm else 0.38cm in
+        let theta = math-pi /. 2. +. (float i) *. math-pi /. 5. in
+            (4.5cm +' r *' (cos theta), 1.3cm +' r *' (sin theta)) in
+    let star = Gr.polygon (star-point 0) (List.map star-point [1; 2; 3; 4; 5; 6; 7; 8; 9]) in
+    let hexagon-point i =
+        let theta = (float i) *. math-pi /. 3. in
+            (7.5cm +' 0.85cm *' (cos theta), 1.3cm +' 0.85cm *' (sin theta)) in
+    let hexagon = Gr.polygon (hexagon-point 0) (List.map hexagon-point [1; 2; 3; 4; 5]) in
+    let drawables = [
+        Drawable.of-path (Style.make (Some(1pt, blue)) (Some light-blue)) triangle;
+        Drawable.of-path (Style.make (Some(0.8pt, orange)) (Some light-orange)) star;
+        Drawable.of-path (Style.fill-only green) hexagon;
+        label ctx (1.5cm, 0.2cm) {stroke + fill};
+        label ctx (4.5cm, 0.2cm) {stroke + fill};
+        label ctx (7.5cm, 0.2cm) {fill only};
+    ] in
+    inline-graphics 9cm 2.4cm 0pt (Scene.render ctx drawables)
+
+%% (3) A smooth curve from several cubic Bezier segments.
+%% Each joint's two control points are collinear with it, so the curve is C1-smooth.
+let-inline ctx \smooth-curve =
+    let ctx = Context.set-font-size 8pt ctx in
+    let curve =
+        Path.start (0.5cm, 1cm)
+            |> Path.bezier-to (1.2cm, 2.4cm) (2.3cm, 2.4cm) (3cm, 1.2cm)
+            |> Path.bezier-to (3.7cm, 0cm) (4.8cm, 0cm) (5.5cm, 1.2cm)
+            |> Path.bezier-to (6.2cm, 2.4cm) (7.6cm, 2.2cm) (8.5cm, 1.5cm)
+            |> Path.terminate in
+    let control-polygon = Gr.poly-line (0.5cm, 1cm) [
+        (1.2cm, 2.4cm); (2.3cm, 2.4cm); (3cm, 1.2cm); (3.7cm, 0cm);
+        (4.8cm, 0cm); (5.5cm, 1.2cm); (6.2cm, 2.4cm); (7.6cm, 2.2cm); (8.5cm, 1.5cm);
+    ] in
+    let gray = Color.gray 0.7 in
+    let joint pt = Drawable.of-path (Style.fill-only blue) (Gr.circle pt 0.06cm) in
+    let drawables = List.append [
+        Drawable.of-path (Style.stroke-only 0.4pt gray) control-polygon;
+        Drawable.of-path (Style.stroke-only 1.2pt blue) curve;
+    ] (List.map joint [(0.5cm, 1cm); (3cm, 1.2cm); (5.5cm, 1.2cm); (8.5cm, 1.5cm)]) in
+    inline-graphics 9cm 2.5cm 0pt (Scene.render ctx drawables)
+
+%% (4) Closed paths mixing straight and curved segments.
+let-inline ctx \mixed-closed-paths =
+    let ctx = Context.set-font-size 8pt ctx in
+    %% A "D" shape: two straight sides closed by a Bezier arc.
+    let d-shape =
+        Path.start (0.5cm, 0.3cm)
+            |> Path.line-to (0.5cm, 2.1cm)
+            |> Path.line-to (1.5cm, 2.1cm)
+            |> Path.bezier-to (2.8cm, 2.1cm) (2.8cm, 0.3cm) (1.5cm, 0.3cm)
+            |> Path.close-with-line in
+    %% A tab shape closed by a Bezier segment.
+    let tab =
+        Path.start (3.5cm, 0.3cm)
+            |> Path.line-to (6cm, 0.3cm)
+            |> Path.line-to (6cm, 1.4cm)
+            |> Path.bezier-to (5.4cm, 1.4cm) (5.4cm, 2.1cm) (4.75cm, 2.1cm)
+            |> Path.close-with-bezier (3.5cm, 2.1cm) (3.5cm, 1.4cm) in
+    %% A leaf: two Bezier arcs joined at sharp corners, plus a straight vein.
+    let leaf =
+        Path.start (6.8cm, 0.4cm)
+            |> Path.bezier-to (6.9cm, 1.9cm) (8.1cm, 2.2cm) (8.7cm, 2.1cm)
+            |> Path.close-with-bezier (8.6cm, 0.6cm) (7.6cm, 0.3cm) in
+    let vein = Gr.line (6.8cm, 0.4cm) (8.7cm, 2.1cm) in
+    let drawables = [
+        Drawable.of-path (Style.make (Some(1pt, blue)) (Some light-blue)) d-shape;
+        Drawable.of-path (Style.make (Some(1pt, orange)) (Some light-orange)) tab;
+        Drawable.of-path (Style.make (Some(0.8pt, green)) (Some light-green)) leaf;
+        Drawable.of-path (Style.stroke-only 0.5pt green) vein;
+    ] in
+    inline-graphics 9cm 2.4cm 0pt (Scene.render ctx drawables)
+
+%% (10) A continuous signal drawn with general-purpose primitives only:
+%% arrows for the axes, lines for ticks, text nodes for labels, and a Bezier curve
+%% through sampled points (Catmull-Rom tangents converted to cubic Bezier controls).
+let-inline ctx \signal =
+    let ctx = Context.set-font-size 8pt ctx in
+    let x0 = 1cm in
+    let y0 = 0.8cm in
+    let x-scale = 0.8cm in
+    let y-scale = 0.9cm in
+    let to-point (t, v) = (x0 +' x-scale *' t, y0 +' 1.6cm +' y-scale *' v) in
+    let signal-value t = sin (t *. 1.4) +. 0.35 *. sin (t *. 3.1) in
+    let-rec samples i =
+        if i > 20 then []
+        else
+            let t = 0.5 *. (float i) in
+                to-point (t, signal-value t) :: samples (i + 1) in
+    let points = samples 0 in
+    let tangent-control sign (px, py) (ax, ay) (bx, by) =
+        (px +' (bx -' ax) *' (sign /. 6.), py +' (by -' ay) *' (sign /. 6.)) in
+    let-rec bezier-chain prev pts acc =
+        match pts with
+            | p1 :: (p2 :: rest) ->
+                let next =
+                    match rest with
+                        | p3 :: _ -> p3
+                        | [] -> p2 in
+                let c1 = tangent-control 1. p1 prev p2 in
+                let c2 = tangent-control (0. -. 1.) p2 p1 next in
+                    bezier-chain p1 (p2 :: rest) (acc |> Path.bezier-to c1 c2 p2)
+            | _ -> acc in
+    let curve =
+        match points with
+            | first :: _ -> bezier-chain first points (Path.start first) |> Path.terminate
+            | [] -> Gr.line (x0, y0) (x0, y0) in
+    let axis-head = Arrowhead.triangle 2mm 1.6mm in
+    let axis-style = Style.stroke-only 0.6pt Color.black in
+    let tick t =
+        let (x, _) = to-point (t, 0.) in
+            Drawable.of-path (Style.stroke-only 0.5pt Color.black) (Gr.line (x, y0 -' 0.08cm) (x, y0 +' 0.08cm)) in
+    let threshold-y = y0 +' 1.6cm +' y-scale *' 0.9 in
+    let threshold =
+        Drawable.of-graphics (fun origin -> [
+            dashed-stroke 0.5pt (2pt, 2pt, 0pt) (Color.gray 0.5)
+                (Gr.line (x0, threshold-y) (x0 +' x-scale *' 10.6, threshold-y) |> shift-path origin);
+        ]) in
+    let drawables = List.append [
+        Drawable.of-edge axis-style (Edge.arrow-with axis-head [Edge.point (x0 -' 0.3cm, y0); Edge.point (x0 +' x-scale *' 11., y0)]);
+        Drawable.of-edge axis-style (Edge.arrow-with axis-head [Edge.point (x0, y0 -' 0.3cm); Edge.point (x0, y0 +' 3.6cm)]);
+        threshold;
+        Drawable.of-path (Style.stroke-only 1.2pt blue) curve;
+        label ctx (x0 +' x-scale *' 11., y0 -' 0.35cm) {${t}};
+        label ctx (x0 -' 0.4cm, y0 +' 3.5cm) {${x\paren{t}}};
+        label ctx (x0 +' x-scale *' 10.85, threshold-y) {${c}};
+    ] (List.map tick [0.; 2.; 4.; 6.; 8.; 10.]) in
+    inline-graphics 10.5cm 4.6cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Path demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (1) Open paths: \open-paths; }
+    +p { (2) Polygons: \polygons; }
+    +p { (3) Smooth Bezier curve: \smooth-curve; }
+    +p { (4) Closed mixed paths: \mixed-closed-paths; }
+    +p { (10) Continuous signal: \signal; }
+>

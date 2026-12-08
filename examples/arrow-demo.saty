@@ -1,0 +1,167 @@
+@require: base/context
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/arrowhead
+@import: ../src/style
+@import: ../src/node
+@import: ../src/edge
+@import: ../src/shape
+@import: ../src/drawable
+@import: ../src/point
+@import: ../src/scene
+
+let blue = Color.rgb 0.2 0.4 0.8
+let light-blue = Color.rgb 0.86 0.92 1.0
+let orange = Color.rgb 0.95 0.55 0.15
+let red = Color.rgb 0.8 0.2 0.2
+
+let label ctx pt it =
+    Node.text-block ctx pt [it] |> Drawable.of-node Style.none
+
+let horizontal style head y =
+    Drawable.of-edge style (Edge.arrow-with head [Edge.point (3cm, y); Edge.point (6.5cm, y)])
+
+%% (5) Arrows with different arrowhead shapes and dimensions, on thin and thick shafts.
+let-inline ctx \arrowheads =
+    let ctx = Context.set-font-size 8pt ctx in
+    let thin = Style.default in
+    let thick = Style.stroke-only 2pt blue in
+    let rows = [
+        ({default (vee)}, Arrowhead.default);
+        ({vee 2mm 4mm}, Arrowhead.vee 2mm 4mm);
+        ({vee 4mm 2mm}, Arrowhead.vee 4mm 2mm);
+        ({triangle 3mm 2mm}, Arrowhead.triangle 3mm 2mm);
+        ({triangle 2mm 3mm}, Arrowhead.triangle 2mm 3mm);
+        ({triangle 5mm 4mm}, Arrowhead.triangle 5mm 4mm);
+    ] in
+    let-rec build i rows =
+        match rows with
+            | [] -> []
+            | (name, head) :: rest ->
+                let y = 5.4cm -' 0.9cm *' (float i) in
+                    label ctx (1.3cm, y) name
+                    :: horizontal thin head y
+                    :: Drawable.shift 4.5cm 0cm (horizontal thick head y)
+                    :: build (i + 1) rest in
+    let drawables = List.append [
+        label ctx (4.75cm, 6cm) {0.5pt shaft};
+        label ctx (9.25cm, 6cm) {2pt shaft};
+    ] (build 0 rows) in
+    inline-graphics 11.5cm 6.3cm 0pt (Scene.render ctx drawables)
+
+%% (6) Double arrows with configurable arrowheads, including a bent one.
+let-inline ctx \double-arrows =
+    let ctx = Context.set-font-size 8pt ctx in
+    let style = Style.default in
+    let thick = Style.stroke-only 1pt red in
+    let drawables = [
+        label ctx (1.3cm, 3.2cm) {default};
+        Drawable.of-edge style (Edge.double-arrow 0.55mm [Edge.point (3cm, 3.2cm); Edge.point (6.5cm, 3.2cm)]);
+        label ctx (1.3cm, 2.4cm) {vee 3mm 5mm};
+        Drawable.of-edge style (Edge.double-arrow-with (Arrowhead.vee 3mm 5mm) 0.8mm [Edge.point (3cm, 2.4cm); Edge.point (6.5cm, 2.4cm)]);
+        label ctx (1.3cm, 1.6cm) {triangle 3mm 3mm};
+        Drawable.of-edge style (Edge.double-arrow-with (Arrowhead.triangle 3mm 3mm) 0.6mm [Edge.point (3cm, 1.6cm); Edge.point (6.5cm, 1.6cm)]);
+        label ctx (1.3cm, 0.8cm) {triangle, 1pt};
+        Drawable.of-edge thick (Edge.double-arrow-with (Arrowhead.triangle 4mm 4mm) 0.9mm [Edge.point (3cm, 0.8cm); Edge.point (6.5cm, 0.8cm)]);
+        Drawable.of-edge style (Edge.double-arrow-with (Arrowhead.triangle 3mm 3.2mm) 0.6mm [
+            Edge.point (7.5cm, 0.6cm); Edge.point (8.5cm, 3.2cm); Edge.point (10.5cm, 2cm);
+        ]);
+    ] in
+    inline-graphics 11.5cm 3.6cm 0pt (Scene.render ctx drawables)
+
+%% (7) Filled block arrows in multiple orientations.
+let-inline ctx \block-arrows =
+    let ctx = Context.set-font-size 8pt ctx in
+    let center = (3cm, 3cm) in
+    let (cx, cy) = center in
+    let spoke i =
+        let theta = (float i) *. math-pi /. 4. in
+        let from = (cx +' 0.6cm *' (cos theta), cy +' 0.6cm *' (sin theta)) in
+        let to = (cx +' 2.6cm *' (cos theta), cy +' 2.6cm *' (sin theta)) in
+        let style =
+            if i mod 2 == 0 then Style.make (Some(0.6pt, blue)) (Some light-blue)
+            else Style.fill-only orange in
+            Drawable.of-path style (Shape.block-arrow 4mm 9mm 6mm from to) in
+    let oblique = Shape.block-arrow 6mm 12mm 8mm (7cm, 0.8cm) (10.8cm, 2.6cm) in
+    let thin-head = Shape.block-arrow 3mm 5mm 4mm (7cm, 4.6cm) (10.8cm, 5.2cm) in
+    let drawables = List.append (List.map spoke [0; 1; 2; 3; 4; 5; 6; 7]) [
+        Drawable.of-path (Style.make (Some(1pt, red)) (Some(Color.rgb 1.0 0.85 0.85))) oblique;
+        Drawable.of-path (Style.fill-only (Color.gray 0.3)) thin-head;
+        label ctx (8.9cm, 4.2cm) {fill only};
+        label ctx (8.9cm, 3.4cm) {stroke + fill};
+    ] in
+    inline-graphics 11.5cm 6.1cm 0pt (Scene.render ctx drawables)
+
+%% Edge cases. Labels sit in the left column; the cases themselves are grouped and
+%% shifted into the right column with `Drawable.shift`.
+let edge-case-panel ctx rows cases =
+    let row i = 0.7cm *' (float (List.length rows - i)) -' 0.3cm in
+    let labels = List.mapi (fun i it -> label ctx (2.5cm, row i) it) rows in
+    let drawables = List.append labels [Drawable.shift 6cm 0cm (Drawable.group (cases row))] in
+        inline-graphics 10cm (0.7cm *' (float (List.length rows))) 0pt (Scene.render ctx drawables)
+
+let-inline ctx \edge-cases =
+    let ctx = Context.set-font-size 7pt ctx in
+    let thick = Style.stroke-only 1.5pt blue in
+    let thin = Style.default in
+    edge-case-panel ctx [
+        {short arrow (1.5mm), 4mm triangle: head shrinks};
+        {zero length head, negative length head};
+        {repeated end point};
+        {coincident endpoints (nothing drawn)};
+        {double arrow, gap 2mm, triangle 3mm 2mm: widened};
+        {double arrow with a repeated corner point};
+        {bent double arrow, 1.5mm last segment};
+        {known limitation: last segment (1mm) shorter than the gap (2mm)};
+    ] (fun row -> [
+        Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 4mm 3mm) [Edge.point (0.5cm, row 0); Edge.point (0.65cm, row 0)]);
+        Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 0mm 3mm) [Edge.point (0cm, row 1); Edge.point (1.5cm, row 1)]);
+        Drawable.of-edge thick (Edge.arrow-with (Arrowhead.vee (0mm -' 2mm) 3mm) [Edge.point (2cm, row 1); Edge.point (3.5cm, row 1)]);
+        Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 3mm 3mm) [Edge.point (0cm, row 2); Edge.point (1.5cm, row 2); Edge.point (1.5cm, row 2)]);
+        Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 3mm 3mm) [Edge.point (0cm, row 3); Edge.point (0cm, row 3)]);
+        Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 2mm) 2mm [Edge.point (0cm, row 4); Edge.point (3cm, row 4)]);
+        Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 2mm 2.5mm) 0.6mm [
+            Edge.point (0cm, row 5); Edge.point (1.5cm, row 5); Edge.point (1.5cm, row 5); Edge.point (3cm, row 5 +' 0.3cm);
+        ]);
+        Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 3mm) 0.6mm [
+            Edge.point (0cm, row 6 -' 0.25cm); Edge.point (2.5cm, row 6 -' 0.25cm); Edge.point (2.5cm, row 6 -' 0.1cm);
+        ]);
+        Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 2mm) 2mm [
+            Edge.point (0cm, row 7 -' 1.5mm); Edge.point (2.5cm, row 7 -' 1.5mm); Edge.point (2.5cm, row 7 -' 0.5mm);
+        ]);
+    ])
+
+let-inline ctx \block-edge-cases =
+    let ctx = Context.set-font-size 7pt ctx in
+    let block = Style.fill-only orange in
+    let outlined = Style.make (Some(1pt, red)) (Some orange) in
+    edge-case-panel ctx [
+        {head longer than arrow, head narrower than shaft};
+        {zero head length, zero shaft width};
+        {coincident endpoints, single-point poly-line (nothing drawn)};
+    ] (fun row -> [
+        Drawable.of-path block (Shape.block-arrow 4mm 8mm 10mm (0cm, row 0) (0.5cm, row 0));
+        Drawable.of-path block (Shape.block-arrow 4mm 2mm 3mm (2cm, row 0) (3.5cm, row 0));
+        Drawable.of-path outlined (Shape.block-arrow 4mm 8mm 0mm (0cm, row 1) (1.5cm, row 1));
+        Drawable.of-path outlined (Shape.block-arrow 0mm 6mm 4mm (2cm, row 1) (3.5cm, row 1));
+        Drawable.of-path outlined (Shape.block-arrow 4mm 8mm 3mm (0cm, row 2) (0cm, row 2));
+        Drawable.of-path (Style.stroke-only 1.5pt blue) (Gr.poly-line (2cm, row 2) []);
+    ])
+
+in
+
+StdJa.document (|
+    title = { Arrow demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (5) Arrowheads: \arrowheads; }
+    +p { (6) Double arrows: \double-arrows; }
+    +p { (7) Block arrows: \block-arrows; }
+    +p { Edge cases for edges: \edge-cases; }
+    +p { Edge cases for block arrows: \block-edge-cases; }
+>

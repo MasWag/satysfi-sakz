@@ -1,0 +1,79 @@
+@require: base/path
+@require: gr
+@require: list
+@require: stdja
+
+@require: sakz/anchor
+@require: sakz/arrowhead
+@require: sakz/style
+@require: sakz/node
+@require: sakz/edge
+@require: sakz/shape
+@require: sakz/drawable
+@require: sakz/point
+@require: sakz/scene
+
+%% Integration test for the *installed* package: it loads SakZ with `@require: sakz/...`
+%% (as downstream documents do) instead of importing `../src`. It needs SakZ to be installed,
+%% e.g. with `satyrographos install -l sakz`, which CI does before running the tests.
+%% A failing check aborts compilation with "installed package test failed: <name>".
+
+let eps = 0.01pt
+let near a b = (a -' b) <' eps && (b -' a) <' eps
+let near-box ((x1, y1), (x2, y2)) ((a1, b1), (a2, b2)) =
+    near x1 a1 && near y1 b1 && near x2 a2 && near y2 b2
+
+let check name cond =
+    if cond then 1 else abort-with-message (`installed package test failed: ` ^ name)
+
+let bbox-of gs =
+    match gs with
+        | [] -> ((0pt, 0pt), (0pt, 0pt))
+        | g :: _ -> get-graphics-bbox g
+
+let node = Node.rectangle (2cm, 1cm) 2cm 1cm
+
+let attached =
+    Drawable.of-path (Style.fill-only Color.black) (Shape.block-arrow 2mm 4mm 3mm (0cm, 0cm) (1cm, 0cm))
+        |> Drawable.attach node Anchor.east (0cm, 0cm)
+
+let drawables = [
+    Drawable.of-node Style.default node;
+    attached;
+    Drawable.of-edge Style.default
+        (Edge.arrow-with (Arrowhead.triangle 2mm 2mm) [Edge.anchor node Anchor.west; Edge.point (0cm, 1cm)]);
+    Drawable.of-edge Style.default (Edge.double-arrow-with (Arrowhead.vee 2mm 3mm) 0.5mm [Edge.point (0cm, 2cm); Edge.point (3cm, 2cm)]);
+    Drawable.of-local-graphics [stroke 0.5pt Color.black (Gr.line (0cm, 0cm) (1cm, 0cm))] |> Drawable.shift 0cm 2.5cm;
+    Drawable.of-graphics (fun origin -> [stroke 0.5pt Color.black (Path.shift origin (Gr.circle (4cm, 1cm) 2mm))]);
+]
+
+let results = [
+    check `Arrowhead.dimensions`
+        (let (len, width) = Arrowhead.dimensions (Arrowhead.triangle 2mm 3mm) in near len 2mm && near width 3mm);
+    check `Shape.block-arrow`
+        (near-box (get-path-bbox (Shape.block-arrow 2mm 4mm 3mm (0cm, 0cm) (1cm, 0cm))) ((0cm, 0pt -' 2mm), (1cm, 2mm)));
+    check `Drawable.attach with of-path`
+        (near-box (bbox-of (Drawable.render attached (0pt, 0pt))) ((3cm, 1cm -' 2mm), (4cm, 1cm +' 2mm)));
+    check `Point.equal`
+        (Point.equal (1cm, 2cm) (Point.shift 0.5cm 1cm (0.5cm, 1cm)));
+    check `Drawable.group renders every member`
+        (List.length (Drawable.render (Drawable.group drawables) (0pt, 0pt)) > 5);
+]
+
+let passed = List.fold-left (fun acc n -> acc + n) 0 results
+
+let-inline ctx \passed-count = read-inline ctx (embed-string (arabic passed))
+
+let-inline ctx \scene = inline-graphics 5cm 3cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Installed package test };
+    author = { SakZ };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { All \passed-count; installed package checks passed. }
+    +p { \scene; }
+>
