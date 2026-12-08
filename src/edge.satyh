@@ -18,9 +18,18 @@
 %%   adapted with `Arrowhead.fit`: widened so that the shaft (both lines of a double arrow)
 %%   ends inside it, and shortened if the last segment is short, so that the shaft always
 %%   keeps at least half of the last segment and its end is oriented like the head.
+%%   (This holds for the centre line; see the limitation below for the offset lines.)
 %% - The shaft stops `Arrowhead.retreat` short of the tip.
 %% - The sign of a double line's gap is irrelevant.
 %% - Edges ignore the fill component of the style.
+%%
+%% Known limitation (double lines and double arrows):
+%% each corner of an offset line is the intersection of the two adjacent offset segments
+%% (a mitre join). When a segment adjacent to a bend is shorter than about `gap` divided by
+%% tan(bend angle / 2), the inner corner lies beyond the far end of that segment, so the inner
+%% line doubles back; at the last segment of a double arrow it can then extend past the tip.
+%% Example: points (0, -10mm), (0, 0), (1mm, 0) with gap 2mm puts the inner corner at x = 2mm.
+%% Keep segments adjacent to bends longer than the gap (for a right angle).
 module Edge: sig
     type point-source
     type t
@@ -95,6 +104,8 @@ end = struct
         let dy = gap *' (sin theta) in
             (dx, dy)
 
+    %% The mitred corner of the offset line at `current`. Not clipped to the adjacent segments:
+    %% see the known limitation in the module header.
     let intersect-offset-lines gap prev current next =
         let (dx1, dy1) = offset-vector gap prev current in
         let (dx2, dy2) = offset-vector gap current next in

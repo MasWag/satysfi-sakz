@@ -115,6 +115,7 @@ let-inline ctx \edge-cases =
         {double arrow, gap 2mm, triangle 3mm 2mm: widened};
         {double arrow with a repeated corner point};
         {bent double arrow, 1.5mm last segment};
+        {known limitation: last segment (1mm) shorter than the gap (2mm)};
     ] (fun row -> [
         Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 4mm 3mm) [Edge.point (0.5cm, row 0); Edge.point (0.65cm, row 0)]);
         Drawable.of-edge thick (Edge.arrow-with (Arrowhead.triangle 0mm 3mm) [Edge.point (0cm, row 1); Edge.point (1.5cm, row 1)]);
@@ -127,6 +128,9 @@ let-inline ctx \edge-cases =
         ]);
         Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 3mm) 0.6mm [
             Edge.point (0cm, row 6 -' 0.25cm); Edge.point (2.5cm, row 6 -' 0.25cm); Edge.point (2.5cm, row 6 -' 0.1cm);
+        ]);
+        Drawable.of-edge thin (Edge.double-arrow-with (Arrowhead.triangle 3mm 2mm) 2mm [
+            Edge.point (0cm, row 7 -' 1.5mm); Edge.point (2.5cm, row 7 -' 1.5mm); Edge.point (2.5cm, row 7 -' 0.5mm);
         ]);
     ])
 

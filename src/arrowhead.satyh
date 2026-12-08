@@ -34,7 +34,8 @@ module Arrowhead: sig
     %% `fit thickness offset segment head` is the head that is actually drawn:
     %% - its width is raised to at least `2 * |offset| + thickness`, so every shaft line
     %%   (at distance `|offset|` from the axis, `thickness` wide) ends inside the head;
-    %% - its length is limited to `segment` (the length of the last segment) and further,
+    %% - its full extent along the shaft (for a vee, including the mitre pull-back) is limited
+    %%   to `segment` (the length of the last segment), and the length is limited further,
     %%   if necessary, so that the shaft keeps at least half of the last segment.
     %%   If even that is impossible (a segment shorter than about the stroke thickness),
     %%   the head shrinks to nothing and the edge is drawn without it.
@@ -120,7 +121,13 @@ end = struct
                 if not (reach >' 0pt) then segment
                 else
                     match head with
-                        | Vee(_, _) -> (budget -' thickness *' 0.5) *' (half /' reach)
+                        | Vee(_, _) ->
+                            %% The stroked V also extends `vee-pullback` behind the nominal length.
+                            %% Keep len + pullback <= segment, using
+                            %% pullback <= (thickness / 2) * (len + half) / half.
+                            let extent-cap =
+                                (segment -' thickness *' 0.5) *' (1. /. (1. +. (thickness *' 0.5) /' half)) in
+                                min-length extent-cap ((budget -' thickness *' 0.5) *' (half /' reach))
                         | Triangle(_, _) -> min-length (budget *' 2.) (budget *' (half /' reach)) in
             let len = non-negative (min-length len (min-length segment cap)) in
                 with-dimensions head len width

@@ -113,9 +113,11 @@ Before drawing, an edge adapts its head with `Arrowhead.fit`:
 
 - the width is raised to at least `2 · |gap| + thickness` (`thickness` for an ordinary arrow), so that
   the shaft, including both lines of a double arrow, always ends inside the head;
-- the length is limited to the last segment, and further if necessary so that the shaft keeps at
-  least half of the last segment. The shaft end therefore always lies on the last segment and is
-  oriented like the head, also for bent double arrows with a short final segment.
+- the head's full extent along the shaft (for a vee, including the mitre pull-back) is limited to
+  the last segment, and the length is limited further if necessary so that the shaft keeps at
+  least half of the last segment. The shaft's centre line therefore always ends on the last segment,
+  oriented like the head. (For double arrows the offset lines can still overshoot at a bend next to
+  a segment shorter than the gap; see *Edge cases and limitations*.)
 
 The shaft stops inside a filled head, or where it meets the arms of a vee, so thick lines produce no
 artifacts at the junction. A vee is pulled back so that the outer point of its mitred tip lands
@@ -165,6 +167,12 @@ Edge cases and limitations
 - Filling an open path closes it implicitly (PDF semantics).
 - PDF viewers bevel mitre joins sharper than about 11.5° (vee heads with `width < length / 5`);
   such heads end slightly short of the end point.
+- Double lines and double arrows join offset lines with mitred corners that are not clipped.
+  If a segment next to a bend is shorter than about the gap (for a right angle; longer for sharper
+  bends), the inner line doubles back past the end of that segment, and at the last segment of a
+  double arrow it can extend past the tip. For example, `[(0, -10mm); (0, 0); (1mm, 0)]` with a 2mm
+  gap puts the inner corner at x = 2mm. Keep segments next to bends longer than the gap.
+  A robust offset-polyline construction is left for future work.
 - Arrowheads are drawn only at the end of an edge. Paths and shapes have no anchors.
 - Edges ignore the fill component of their style.
 - Compatibility: existing APIs are unchanged. The default open arrowhead is drawn as one joined stroke
@@ -180,6 +188,15 @@ boxes. Compiling it evaluates every check; a failure aborts with `geometry test 
 
 ```
 satysfi tests/geometry-test.saty
+```
+
+`tests/installed-package-test.saty` loads SakZ the way downstream documents do (`@require: sakz/...`),
+so it needs the package to be installed first:
+
+```
+opam pin add "file://${PWD}"
+satyrographos install -l sakz
+satysfi tests/installed-package-test.saty
 ```
 
 CI runs the tests and compiles every example with SATySFi 0.0.6 (the minimum supported version) and 0.0.11.
