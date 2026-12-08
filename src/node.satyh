@@ -1,141 +1,324 @@
 @require: gr
 @require: list
 @require: base/length
+@require: base/path
 @import: ./anchor
+@import: ./bounds
+@import: ./content
 @import: ./style
 
-%% Geometric drawing primitives with total anchor queries.
-%% Nodes are style-free values; styling and composition happen in higher-level modules.
+%% Nodes: style-free geometry with total anchor queries.
+%%
+%% A node is described by a *geometry*, all in SakZ local coordinates:
+%% - a reference point (the `center` anchor);
+%% - a bounding box;
+%% - a border function giving, for each direction, the point where the ray from the reference
+%%   point leaves the shape (used by compass and `direction` anchors);
+%% - optional named anchors;
+%% - outline paths, painted with the style (fill, then stroke) by `render`;
+%% - content graphics (e.g. text), drawn on top of the outline and unaffected by the style.
+%%
+%% Built-in shapes compute their border analytically. Custom shapes (`custom`) default to their
+%% bounding box as border and can supply their own with `with-border`; SakZ never intersects
+%% arbitrary Bezier paths. See `Anchor` for the anchor semantics.
 module Node: sig
     type t
+    %% Negative widths, heights, and radii are taken by absolute value (as drawn by `gr`).
     val rectangle: point -> length -> length -> t
+    %% Rounded rectangle drawn with `Gr.rectangle-round` (cubic Bezier corners). Its border, and
+    %% hence its compass and `direction` anchors, follows those Bezier corners exactly.
     val rounded-rectangle: point -> length -> length -> length -> t
+    %% `rounded radius` = `fun center width height -> rounded-rectangle center width height radius`,
+    %% convenient as a `fit` shape.
+    val rounded: length -> point -> length -> length -> t
     val circle: point -> length -> t
+    %% `ellipse center x-radius y-radius`. If one radius is 0 the ellipse degenerates into a
+    %% segment, and a ray meets its border at the segment end on the ray's side (at the center for
+    %% a ray perpendicular to the segment); if both are 0, every border point is the center.
+    val ellipse: point -> length -> length -> t
+    %% A multi-line text label placed at a point, without outline (kept for compatibility; the
+    %% text is laid out exactly as before). Its reference point is the given point, and its
+    %% bounding box is the smallest box centered at that point that contains the rendered text,
+    %% so every anchor lies on a box enclosing what is drawn, and `east`/`west` stay level with
+    %% (and `north`/`south` vertically aligned with) the given point.
+    %% For framed, padded text, use `fit` with `Content`.
     val text-block: context -> point -> inline-text list -> t
+    %% `custom center (corner1, corner2) paths`: a node with reference point `center`,
+    %% the bounding box spanned by the two corners, and the given outline paths.
+    %% Its border is the bounding box until replaced with `with-border`; this default assumes that
+    %% `center` lies inside the bounding box (otherwise compass and `direction` anchors are
+    %% meaningless and a border function should be supplied).
+    val custom: point -> point * point -> path list -> t
+    %% Replaces the border: the function maps a direction in degrees (counter-clockwise from east)
+    %% to the boundary point in that direction, in local coordinates.
+    val with-border: (float -> point) -> t -> t
+    %% Adds (or overrides) the named anchor `Anchor.named name`.
+    val with-anchor: string -> point -> t -> t
+    %% Options for content-sized nodes: padding and minimum outer size.
+    type fit
+    %% `padding horizontal vertical`, measured from the content box to the outer box.
+    %% Negative padding is treated as 0, so the outer box always contains the content.
+    val padding: length -> length -> fit
+    %% Minimum outer width and height (negative values are treated as 0).
+    val with-min-size: length -> length -> fit -> fit
+    %% `fit shape options content center` measures `content`, computes the outer size
+    %% `max(content size + 2 * padding, minimum size)`, builds the frame with
+    %% `shape center outer-width outer-height`, and draws the content centered at `center`.
+    %% Any function of that type works as a shape, e.g. `rectangle`, `rounded r`, or a custom one.
+    %% Contract: the shape is responsible for enclosing the box of the given width and height
+    %% centered at the given point (where the content is drawn); `fit` does not check this.
+    %% Built-in rectangles do so exactly; e.g. a circle shape needs a radius of half the diagonal.
+    val fit: (point -> length -> length -> t) -> fit -> Content.t -> point -> t
+    %% Positioning nodes. These return translated nodes: outline, content, reference point,
+    %% bounding box, border, and named anchors move together, so anchors of the result (and
+    %% point sources and edges built from it) follow the new position.
+    %% `shift dx dy node` translates a node.
+    val shift: length -> length -> t -> t
+    %% `align anchor point node` moves the node so that the anchor of its bounding box
+    %% (bounding-box semantics, see `Bounds.anchor`) lies at `point`.
+    val align: Anchor.t -> point -> t -> t
+    %% `next-to anchor gap reference node` moves `node` next to `reference` (see
+    %% `Bounds.next-to-offset`), e.g. `next-to Anchor.east 1cm a b` puts `b` 1cm to the right of
+    %% `a`, vertically centered.
+    val next-to: Anchor.t -> length -> t -> t -> t
+    %% The reference point (the `center` anchor).
+    val center: t -> point
+    %% The bounding box `((x-min, y-min), (x-max, y-max))`, independent of any style.
+    val bounds: t -> point * point
     val anchor: Anchor.t -> t -> point
     val render: Style.t -> t -> point -> graphics list
 end = struct
-    type box-corner-style =
-        | SharpCorners
-        | UniformRadius of length
-    type t =
-        | Box of point * length * length * box-corner-style
-        | Circle of point * length
-        | TextBlock of point * inline-boxes list
+    %% reference point, bounding box, border (radians -> point), named anchors,
+    %% outline paths, content graphics (local coordinates).
+    type t = Node of point * (point * point) * (float -> point) * (string * point) list * path list * graphics list
 
-    let line-margin = 0.75mm
+    type fit = Fit of length * length * length * length
 
-    let render-path = Style.paint
+    let min-length a b = if a <' b then a else b
+    let max-length a b = if a >' b then a else b
+    let non-negative len = if len <' 0pt then 0pt else len
+    let abs-length len = if len <' 0pt then 0pt -' len else len
+    let is-zero len = not (len <' 0pt || len >' 0pt)
+
+    %% Square root of a non-negative float (Newton's method; SATySFi has no primitive).
+    let-rec sqrt-iter x guess n =
+        if n <= 0 then guess else sqrt-iter x ((guess +. x /. guess) *. 0.5) (n - 1)
+    let float-sqrt x =
+        if not ((1pt *' x) >' 0pt) then 0. else sqrt-iter x (if (1pt *' x) >' 1pt then x else 1.) 60
+
+    let make-box-node center bbox paths =
+        Node(center, bbox, Anchor.box-border center bbox, [], paths, [])
+
+    let rectangle (cx, cy) width height =
+        let width = abs-length width in
+        let height = abs-length height in
+        let p = (cx -' width *' 0.5, cy -' height *' 0.5) in
+        let q = (cx +' width *' 0.5, cy +' height *' 0.5) in
+            make-box-node (cx, cy) (p, q) [Gr.rectangle p q]
 
     let clamp-box-radius width height radius =
         let max-radius = length-min width height *' 0.5 in
         length-max 0mm (length-min radius max-radius)
 
-    let box-anchor which (centerx, centery) width height =
-        Anchor.fold
-            (centerx, centery)
-            (centerx, centery +' height *' 0.5)
-            (centerx, centery -' height *' 0.5)
-            (centerx +' width *' 0.5, centery)
-            (centerx -' width *' 0.5, centery)
-            which
+    %% Ray from the center of a rounded rectangle: the box border, moved onto the corner curve
+    %% when it hits a corner square. The corner curve is the cubic Bezier drawn by
+    %% `Gr.rectangle-round`: from the side point at distance r from the corner K, with control
+    %% points at distance 0.4 r from K along each side, to the other side point. The intersection
+    %% with the ray is found by bisection on the curve parameter (the curve is convex and the
+    %% center lies inside, so the ray crosses it exactly once).
+    let rounded-border (cx, cy) width height radius angle =
+        let bbox = ((cx -' width *' 0.5, cy -' height *' 0.5), (cx +' width *' 0.5, cy +' height *' 0.5)) in
+        let (px, py) = Anchor.box-border (cx, cy) bbox angle in
+        let inner-x = width *' 0.5 -' radius in
+        let inner-y = height *' 0.5 -' radius in
+        let dx = px -' cx in
+        let dy = py -' cy in
+            if not (radius >' 0pt) || not (abs-length dx >' inner-x) || not (abs-length dy >' inner-y) then (px, py)
+            else
+                let sx = if dx <' 0pt then 0. -. 1. else 1. in
+                let sy = if dy <' 0pt then 0. -. 1. else 1. in
+                let kx = cx +' width *' (0.5 *. sx) in
+                let ky = cy +' height *' (0.5 *. sy) in
+                let t = radius *' 0.4 in
+                let p0 = (kx, ky -' radius *' sy) in
+                let p1 = (kx, ky -' t *' sy) in
+                let p2 = (kx -' t *' sx, ky) in
+                let p3 = (kx -' radius *' sx, ky) in
+                let bezier s =
+                    let u = 1. -. s in
+                    let c0 = u *. u *. u in
+                    let c1 = 3. *. u *. u *. s in
+                    let c2 = 3. *. u *. s *. s in
+                    let c3 = s *. s *. s in
+                    let comb (x0, y0) (x1, y1) (x2, y2) (x3, y3) =
+                        (x0 *' c0 +' x1 *' c1 +' x2 *' c2 +' x3 *' c3, y0 *' c0 +' y1 *' c1 +' y2 *' c2 +' y3 *' c3) in
+                        comb p0 p1 p2 p3 in
+                let (ux, uy) = (cos angle, sin angle) in
+                %% Signed distance of a point from the ray's line (cross product), in points.
+                let side (x, y) = ux *. ((y -' cy) /' 1pt) -. uy *. ((x -' cx) /' 1pt) in
+                let negative v = (1pt *' v) <' 0pt in
+                let same a b = (a && b) || (not a && not b) in
+                let-rec bisect lo hi n =
+                    let mid = (lo +. hi) *. 0.5 in
+                        if n <= 0 then mid
+                        else if same (negative (side (bezier lo))) (negative (side (bezier mid))) then bisect mid hi (n - 1)
+                        else bisect lo mid (n - 1) in
+                    if same (negative (side p0)) (negative (side p3)) then (px, py)
+                    else bezier (bisect 0. 1. 50)
 
-    let box-path (x, y) width height corner-style =
-        let opposite = (x +' width, y +' height) in
-        match corner-style with
-            | SharpCorners -> Gr.rectangle (x, y) opposite
-            | UniformRadius radius ->
-                let radius = clamp-box-radius width height radius in
-                    if radius >' 0mm then Gr.rectangle-round radius (x, y) opposite
-                    else Gr.rectangle (x, y) opposite
+    let rounded-rectangle (cx, cy) width height radius =
+        let width = abs-length width in
+        let height = abs-length height in
+        let p = (cx -' width *' 0.5, cy -' height *' 0.5) in
+        let q = (cx +' width *' 0.5, cy +' height *' 0.5) in
+        let radius = clamp-box-radius width height radius in
+        let path = if radius >' 0mm then Gr.rectangle-round radius p q else Gr.rectangle p q in
+            Node((cx, cy), (p, q), rounded-border (cx, cy) width height radius, [], [path], [])
 
-    let rectangle center width height = Box(center, width, height, SharpCorners)
-    let rounded-rectangle center width height radius = Box(center, width, height, UniformRadius radius)
-    let circle center radius = Circle(center, radius)
+    let rounded radius center width height = rounded-rectangle center width height radius
+
+    let circle (cx, cy) radius =
+        let radius = abs-length radius in
+        Node((cx, cy), ((cx -' radius, cy -' radius), (cx +' radius, cy +' radius)),
+            (fun angle -> (cx +' radius *' (cos angle), cy +' radius *' (sin angle))),
+            [], [Gr.circle (cx, cy) radius], [])
+
+    let ellipse (cx, cy) rx ry =
+        let rx = abs-length rx in
+        let ry = abs-length ry in
+        let tiny v = not ((1pt *' v) <' (0pt -' 0.000001pt) || (1pt *' v) >' 0.000001pt) in
+        let toward v len = if (1pt *' v) <' 0pt then 0pt -' len else len in
+        let border angle =
+            let (ux, uy) = (cos angle, sin angle) in
+                if is-zero rx && is-zero ry then (cx, cy)
+                else if is-zero rx then (if tiny uy then (cx, cy) else (cx, cy +' toward uy ry))
+                else if is-zero ry then (if tiny ux then (cx, cy) else (cx +' toward ux rx, cy))
+                else
+                    let a = ux /. (rx /' 1pt) in
+                    let b = uy /. (ry /' 1pt) in
+                    let t = 1. /. float-sqrt (a *. a +. b *. b) in
+                        (cx +' 1pt *' (t *. ux), cy +' 1pt *' (t *. uy)) in
+            Node((cx, cy), ((cx -' rx, cy -' ry), (cx +' rx, cy +' ry)), border, [],
+                [Path.ellipse (cx, cy) rx ry], [])
+
+    %% Text blocks keep their historical layout: line i is centered (by ink) on the reference
+    %% x coordinate, with its baseline computed from the line heights and a fixed margin.
+    %% The graphics are computed once; the bounding box is taken from exactly these graphics.
+    let line-margin = 0.75mm
 
     let line-height ib =
         let (_, height, _) = get-natural-metrics ib in
         height
 
-    let line-width ib =
-        let (width, _, _) = get-natural-metrics ib in
-        width
+    let text-block-graphics (centerx, centery) ibs =
+        let totalheight = List.fold-left (fun acc ib -> acc +' line-height ib +' line-margin) 0mm ibs in
+        let topcentery = centery +' totalheight *' 0.5 -' line-margin in
+        let accumulatedheight =
+            List.fold-left
+                (fun acc ib ->
+                    (match acc with
+                        | [] -> [line-height ib +' line-margin]
+                        | head :: rem -> (head +' line-height ib +' line-margin) :: head :: rem))
+                []
+                ibs in
+        let ibheight = List.zip ibs (0mm :: (List.reverse accumulatedheight)) in
+            List.map
+                (fun (ib, height) ->
+                    (let currentheight = line-height ib in
+                    Gr.text-centering (centerx, topcentery -' currentheight *' 0.5 -' height) ib))
+                ibheight
 
-    let-rec total-height ibs =
-        match ibs with
-            | [] -> 0mm
-            | ib :: [] -> line-height ib
-            | ib :: rest -> line-height ib +' line-margin +' total-height rest
-
-    let max-width ibs =
-        List.fold-left
-            (fun acc ib -> Length.max acc (line-width ib))
-            0mm
-            ibs
-
-    let text-block ctx (centerx, centery) lines =
+    let text-block ctx position lines =
         let ibs = List.map (read-inline ctx) lines in
-        TextBlock((centerx, centery), ibs)
+        let graphics = text-block-graphics position ibs in
+        let (px, py) = position in
+        %% The smallest box centered at `position` that contains the rendered text.
+        let bbox =
+            match Bounds.corners (Bounds.of-graphics graphics) with
+                | Some(((x0, y0), (x1, y1))) ->
+                    let half-w = max-length (px -' x0) (x1 -' px) in
+                    let half-h = max-length (py -' y0) (y1 -' py) in
+                        ((px -' half-w, py -' half-h), (px +' half-w, py +' half-h))
+                | None -> (position, position) in
+            Node(position, bbox, Anchor.box-border position bbox, [], [], graphics)
+
+    let custom center (p, q) paths =
+        let bbox =
+            match Bounds.corners (Bounds.of-corners p q) with
+                | Some(box) -> box
+                | None -> (p, q) in
+            make-box-node center bbox paths
+
+    let with-border border-deg node =
+        match node with
+            | Node(c, bbox, _, named, paths, graphics) ->
+                Node(c, bbox, (fun angle -> border-deg (angle *. 180. /. math-pi)), named, paths, graphics)
+
+    let with-anchor name pt node =
+        match node with
+            | Node(c, bbox, border, named, paths, graphics) ->
+                Node(c, bbox, border, (name, pt) :: named, paths, graphics)
+
+    let padding px py = Fit(non-negative px, non-negative py, 0pt, 0pt)
+    let with-min-size w h options =
+        match options with
+            | Fit(px, py, _, _) -> Fit(px, py, non-negative w, non-negative h)
+
+    let fit shape options content center =
+        match options with
+            | Fit(px, py, min-w, min-h) ->
+                let (w, h) = Content.size content in
+                let outer-w = max-length (w +' px *' 2.) min-w in
+                let outer-h = max-length (h +' py *' 2.) min-h in
+                    (match shape center outer-w outer-h with
+                        | Node(c, bbox, border, named, paths, graphics) ->
+                            Node(c, bbox, border, named, paths, List.append graphics (Content.render content center)))
+
+    let shift dx dy node =
+        match node with
+            | Node((cx, cy), ((x0, y0), (x1, y1)), border, named, paths, graphics) ->
+                Node(
+                    (cx +' dx, cy +' dy),
+                    ((x0 +' dx, y0 +' dy), (x1 +' dx, y1 +' dy)),
+                    (fun angle -> (let (x, y) = border angle in (x +' dx, y +' dy))),
+                    List.map (fun (name, (x, y)) -> (name, (x +' dx, y +' dy))) named,
+                    List.map (shift-path (dx, dy)) paths,
+                    List.map (shift-graphics (dx, dy)) graphics)
+
+    let node-bounds node =
+        match node with
+            | Node(_, (p, q), _, _, _, _) -> Bounds.of-corners p q
+
+    let align which pt node =
+        let (dx, dy) = Bounds.align-offset which pt (node-bounds node) in
+            shift dx dy node
+
+    let next-to which gap reference node =
+        let (dx, dy) = Bounds.next-to-offset which gap (node-bounds reference) (node-bounds node) in
+            shift dx dy node
+
+    let center node =
+        match node with
+            | Node(c, _, _, _, _, _) -> c
+
+    let bounds node =
+        match node with
+            | Node(_, bbox, _, _, _, _) -> bbox
+
+    let-rec lookup name named =
+        match named with
+            | [] -> None
+            | (n, pt) :: rest -> if string-same n name then Some(pt) else lookup name rest
 
     let anchor which node =
         match node with
-            | Box((centerx, centery), width, height, _) ->
-                box-anchor which (centerx, centery) width height
-            | Circle((centerx, centery), radius) ->
-                Anchor.fold
-                    (centerx, centery)
-                    (centerx, centery +' radius)
-                    (centerx, centery -' radius)
-                    (centerx +' radius, centery)
-                    (centerx -' radius, centery)
-                    which
-            | TextBlock((centerx, centery), ibs) ->
-                let blockwidth = max-width ibs in
-                let blockheight = total-height ibs in
-                    Anchor.fold
-                        (centerx, centery)
-                        (centerx, centery +' blockheight *' 0.5)
-                        (centerx, centery -' blockheight *' 0.5)
-                        (centerx +' blockwidth *' 0.5, centery)
-                        (centerx -' blockwidth *' 0.5, centery)
-                        which
+            | Node(c, bbox, border, named, _, _) ->
+                Anchor.resolve c bbox border (fun name -> lookup name named) which
 
-    let render style node =
+    let render style node origin =
         match node with
-            | Box((centerx, centery), width, height, corner-style) ->
-                fun (originx, originy) ->
-                    (let x = originx +' centerx -' width *' 0.5 in
-                    let y = originy +' centery -' height *' 0.5 in
-                    render-path style (box-path (x, y) width height corner-style))
-            | Circle((centerx, centery), radius) ->
-                fun (originx, originy) -> render-path style (Gr.circle (originx +' centerx, originy +' centery) radius)
-            | TextBlock((centerx, centery), ibs) ->
-                (let blockwidth = max-width ibs in
-                let blockheight = total-height ibs in
-                    fun (originx, originy) ->
-                        (let _ = blockwidth in
-                        let _ = blockheight in
-                        let totalheight =
-                            List.fold-left
-                                (fun acc ib -> acc +' line-height ib +' line-margin)
-                                0mm
-                                ibs in
-                        let topcentery = originy +' centery +' totalheight *' 0.5 -' line-margin in
-                        let accumulatedheight =
-                            List.fold-left
-                                (fun acc ib ->
-                                    (match acc with
-                                        | [] -> [
-                                            line-height ib +' line-margin;
-                                        ]
-                                        | head :: rem -> (head +' line-height ib +' line-margin) :: head :: rem))
-                                []
-                                ibs in
-                        let ibheight = List.zip ibs (0mm :: (List.reverse accumulatedheight)) in
-                        let rendercenterx = originx +' centerx in
-                            List.map
-                                (fun (ib, height) ->
-                                    (let currentheight = line-height ib in
-                                    Gr.text-centering (rendercenterx, topcentery -' currentheight *' 0.5 -' height) ib))
-                                ibheight))
+            | Node(_, _, _, _, paths, graphics) ->
+                List.append
+                    (List.fold-left (fun acc path -> List.append acc (Style.paint style (shift-path origin path))) [] paths)
+                    (List.map (shift-graphics origin) graphics)
 end

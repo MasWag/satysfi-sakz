@@ -1,0 +1,178 @@
+@require: base/context
+@require: base/path
+@require: gr
+@require: list
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/bounds
+@import: ../src/content
+@import: ../src/node
+@import: ../src/point-source
+@import: ../src/edge
+@import: ../src/shape
+@import: ../src/drawable
+@import: ../src/scene
+
+let blue = Color.rgb 0.2 0.4 0.8
+let red = Color.rgb 0.8 0.2 0.2
+let orange = Color.rgb 0.95 0.55 0.15
+let light-blue = Color.rgb 0.9 0.94 1.0
+let light-orange = Color.rgb 1.0 0.93 0.82
+
+let frame = Style.make (Some(0.5pt, blue)) (Some light-blue)
+
+let caption ctx pt it =
+    Node.text-block (Context.set-font-size 7pt ctx) pt [it] |> Drawable.of-node Style.none
+
+let box ctx it center = Node.fit Node.rectangle (Node.padding 1.5mm 1mm) (Content.of-inline ctx it) center
+
+%% Draws the bounds of `d` (as measured at the actual origin) as a dashed rectangle.
+let bounds-overlay color d =
+    Drawable.of-graphics-with-bounds
+        (fun origin -> (
+            match Bounds.corners (Drawable.bounds d origin) with
+                | None -> []
+                | Some((p, q)) -> [dashed-stroke 0.4pt (2pt, 1.5pt, 0pt) color (Gr.rectangle p q)]))
+        (fun _ -> Bounds.empty)
+
+%% (6) Point sources used independently of edges.
+let-inline ctx \point-sources =
+    let ctx = Context.set-font-size 9pt ctx in
+    let a = box ctx {source} (1.5cm, 1.2cm) in
+    let b = box ctx {target} (7.5cm, 2.4cm) in
+    let from = PointSource.anchor a Anchor.north-east in
+    let to = PointSource.anchor b Anchor.south-west |> PointSource.shift-x (0mm -' 1mm) in
+    let control1 = PointSource.shift 2cm 0cm from in
+    let control2 = PointSource.shift (0mm -' 2cm) (0mm -' 0.8cm) to in
+    %% A Bezier curve whose end and control points are resolved from point sources.
+    let curve =
+        Path.start (PointSource.resolve from)
+            |> Path.bezier-to (PointSource.resolve control1) (PointSource.resolve control2) (PointSource.resolve to)
+            |> Path.terminate in
+    let dot color source = Drawable.of-path (Style.fill-only color) (Gr.circle (0mm, 0mm) 0.6mm) |> Drawable.at source in
+    let drawables = [
+        Drawable.of-node frame a;
+        Drawable.of-node frame b;
+        Drawable.of-path (Style.stroke-only 0.8pt orange) curve;
+        dot red from; dot red to; dot (Color.gray 0.5) control1; dot (Color.gray 0.5) control2;
+        %% A block arrow placed at a shifted anchor with `Drawable.at`.
+        Drawable.of-path (Style.fill-only blue) (Shape.block-arrow 2mm 4mm 2.5mm (0mm, 0mm) (0mm, 0mm -' 7mm))
+            |> Drawable.at (PointSource.anchor b Anchor.south |> PointSource.shift-y (0mm -' 1mm));
+        caption ctx (4.5cm, 0.3cm) {curve: from, to, and control points are point sources};
+    ] in
+    inline-graphics 11cm 3.2cm 0pt (Scene.render ctx drawables)
+
+%% (7) Bounding boxes of individual drawables and groups.
+let-inline ctx \bounding-boxes =
+    let ctx = Context.set-font-size 9pt ctx in
+    let n1 = box ctx {node} (1.2cm, 1.5cm) in
+    let node-d = Drawable.of-node frame n1 in
+    let edge-d = Drawable.of-edge Style.default (Edge.arrow [Edge.point (2.6cm, 0.8cm); Edge.point (4cm, 2.2cm)]) in
+    let path-d = Drawable.of-path (Style.stroke-only 0.8pt orange)
+        (Path.start (4.8cm, 1cm) |> Path.bezier-to (5.2cm, 2.6cm) (6cm, 0.2cm) (6.6cm, 1.8cm) |> Path.terminate) in
+    let text-d = Drawable.of-local-graphics [draw-text (7.2cm, 1.3cm) (read-inline ctx {raw text gy})] in
+    let all = Drawable.group [node-d; edge-d; path-d; text-d] in
+    let drawables = [
+        all;
+        bounds-overlay red node-d; bounds-overlay red edge-d; bounds-overlay red path-d; bounds-overlay red text-d;
+        bounds-overlay blue all;
+        caption ctx (5cm, 0.2cm) {red: each drawable (node layout, edge, path, text), blue: the group};
+    ] in
+    inline-graphics 11cm 3cm 0pt (Scene.render ctx drawables)
+
+%% (8) Nested groups, translations, and anchor-relative attachments.
+let-inline ctx \nested =
+    let ctx = Context.set-font-size 9pt ctx in
+    let hub = Node.circle (5.5cm, 2cm) 0.5cm in
+    %% A small unit defined around its own local origin.
+    let unit =
+        let n = box ctx {unit} (0cm, 0cm) in
+            Drawable.group [
+                Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-orange)) n;
+                Drawable.of-edge Style.default (Edge.line [Edge.anchor n Anchor.south; Edge.point (0cm, 0cm -' 4mm)]);
+            ] in
+    let pair = Drawable.group [unit; unit |> Drawable.shift 1.4cm 0cm] in
+    let left = pair |> Drawable.attach hub Anchor.west (0cm -' 3.6cm, 0cm) in
+    let right = pair |> Drawable.attach hub Anchor.east (0.8cm, 0cm) in
+    let above = Drawable.group [pair; pair |> Drawable.shift 0cm 0.9cm] |> Drawable.attach hub Anchor.north-east (1.2cm, 0.9cm) in
+    let drawables = [
+        Drawable.of-node frame hub;
+        left; right; above;
+        bounds-overlay red left; bounds-overlay red right; bounds-overlay blue above;
+        caption ctx (5.5cm, 0.3cm) {one unit, grouped, shifted, nested, and attached to anchors of the circle};
+    ] in
+    inline-graphics 11cm 5cm 0pt (Scene.render ctx drawables)
+
+%% (9) Composition of nodes, edges, paths, and raw graphics with `next-to` and `align`.
+let-inline ctx \composition =
+    let ctx = Context.set-font-size 9pt ctx in
+    let first = Drawable.of-node frame (box ctx {first} (0cm, 0cm)) |> Drawable.align Anchor.west (0.3cm, 2.6cm) in
+    let second = Drawable.of-node frame (box ctx {second} (0cm, 0cm)) |> Drawable.next-to Anchor.east 6mm first in
+    let badge =
+        Drawable.of-graphics (fun (ox, oy) -> [
+            fill orange (Gr.circle (ox, oy) 2.5mm);
+            draw-text (ox -' 1.2mm, oy -' 1.2mm) (read-inline ctx {!});
+        ]) |> Drawable.next-to Anchor.north-east 1mm second in
+    let wave =
+        Drawable.of-path (Style.stroke-only 0.8pt blue)
+            (Path.start (0cm, 0cm) |> Path.bezier-to (0.4cm, 0.5cm) (0.8cm, 0.5cm) (1.2cm, 0cm)
+                |> Path.bezier-to (1.6cm, 0.0cm -' 0.5cm) (2cm, 0.0cm -' 0.5cm) (2.4cm, 0cm) |> Path.terminate)
+            %% SATySFi measures curves by their end points only; give the wave its exact extent
+            %% (the curve peaks at 3/4 of the control-point offset).
+            |> Drawable.with-bounds (Bounds.of-corners (0cm, 0cm -' 0.375cm) (2.4cm, 0.375cm))
+            |> Drawable.next-to Anchor.south 4mm second in
+    let third = Drawable.of-node frame (box ctx {third} (0cm, 0cm)) |> Drawable.next-to Anchor.east 6mm second in
+    let row = Drawable.group [first; second; badge; wave; third] in
+    let note = caption ctx (0cm, 0cm) {next-to with 6mm gaps, a badge at the NE corner, a wave 4mm below} |> Drawable.next-to Anchor.south 3mm row in
+    let drawables = [
+        row; note;
+        bounds-overlay red row;
+    ] in
+    inline-graphics 11cm 4cm 0pt (Scene.render ctx drawables)
+
+%% (10) Node-level positioning: positioned nodes keep their anchors, so edges follow them.
+let-inline ctx \node-positioning =
+    let ctx = Context.set-font-size 9pt ctx in
+    let pad = Node.padding 1.5mm 1mm in
+    let fit it = Node.fit Node.rectangle pad (Content.of-inline ctx it) (0cm, 0cm) in
+    let start = fit {start} |> Node.align Anchor.west (0.3cm, 1.6cm) in
+    let middle = Node.fit (Node.rounded 2mm) pad (Content.of-lines ctx {| a taller | middle node |}) (0cm, 0cm)
+        |> Node.next-to Anchor.east 1cm start in
+    let finish = fit {finish} |> Node.next-to Anchor.east 1cm middle in
+    let side = Node.circle (0cm, 0cm) 3mm |> Node.next-to Anchor.south-east 4mm middle in
+    let note = fit {placed above} |> Node.next-to Anchor.north 5mm middle in
+    let arrow a b = Drawable.of-edge Style.default (Edge.arrow [Edge.anchor a Anchor.east; Edge.anchor b Anchor.west]) in
+    let drawables = [
+        Drawable.of-node frame start;
+        Drawable.of-node (Style.make (Some(0.5pt, Color.black)) (Some light-orange)) middle;
+        Drawable.of-node frame finish;
+        Drawable.of-node (Style.fill-only orange) side;
+        Drawable.of-node frame note;
+        arrow start middle;
+        arrow middle finish;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor middle Anchor.south-east; Edge.anchor side Anchor.north-west]);
+        Drawable.of-edge (Style.stroke-only 0.5pt red) (Edge.arrow [Edge.anchor note Anchor.south; Edge.anchor middle Anchor.north]);
+    ] in
+    inline-graphics 11cm 3.6cm 0pt (Scene.render ctx drawables)
+
+in
+
+StdJa.document (|
+    title = { Positioning demo };
+    author = { Masaki Waga };
+    show-title = false;
+    show-toc = false;
+|) '<
+    +p { (6) Point sources used without edges. }
+    +p { \point-sources; }
+    +p { (7) Bounding boxes of drawables and groups. }
+    +p { \bounding-boxes; }
+    +p { (8) Nested groups, translations, and anchor-relative attachments. }
+    +p { \nested; }
+    +p { (9) Composition with \code(`next-to`); and \code(`align`);. }
+    +p { \composition; }
+    +p { (10) Node-level positioning with \code(`Node.next-to`); and \code(`Node.align`);: anchors and edges follow. }
+    +p { \node-positioning; }
+>

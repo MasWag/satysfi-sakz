@@ -5,9 +5,12 @@
 @import: ./arrowhead
 @import: ./node
 @import: ./point
+@import: ./point-source
 @import: ./style
 
-%% Edge geometry built from absolute points or node-anchor references.
+%% Edge geometry built from point sources (explicit points, node anchors, and shifts; see
+%% `PointSource`). `Edge.point`, `Edge.anchor`, and `Edge.shift-point-source*` are kept as
+%% aliases of the corresponding `PointSource` functions.
 %% Arrowheads remain part of the edge geometry while styling is supplied separately:
 %% the arrowhead takes its color and thickness from the edge's stroke style.
 %%
@@ -31,42 +34,37 @@
 %% Example: points (0, -10mm), (0, 0), (1mm, 0) with gap 2mm puts the inner corner at x = 2mm.
 %% Keep segments adjacent to bends longer than the gap (for a right angle).
 module Edge: sig
-    type point-source
     type t
-    val point: point -> point-source
-    val anchor: Node.t -> Anchor.t -> point-source
-    val shift-point-source-x: length -> point-source -> point-source
-    val shift-point-source-y: length -> point-source -> point-source
-    val shift-point-source: length -> length -> point-source -> point-source
-    val line: point-source list -> t
+    %% = `PointSource.point`
+    val point: point -> PointSource.t
+    %% = `PointSource.anchor`
+    val anchor: Node.t -> Anchor.t -> PointSource.t
+    %% = `PointSource.shift-x`, `PointSource.shift-y`, `PointSource.shift`
+    val shift-point-source-x: length -> PointSource.t -> PointSource.t
+    val shift-point-source-y: length -> PointSource.t -> PointSource.t
+    val shift-point-source: length -> length -> PointSource.t -> PointSource.t
+    val line: PointSource.t list -> t
     %% `arrow points` = `arrow-with Arrowhead.default points`.
-    val arrow: point-source list -> t
-    val arrow-with: Arrowhead.t -> point-source list -> t
+    val arrow: PointSource.t list -> t
+    val arrow-with: Arrowhead.t -> PointSource.t list -> t
     %% `double-line gap points`: two parallel lines, each `gap` away from the polyline through `points`.
-    val double-line: length -> point-source list -> t
+    val double-line: length -> PointSource.t list -> t
     %% `double-arrow gap points` = `double-arrow-with Arrowhead.default gap points`.
-    val double-arrow: length -> point-source list -> t
-    val double-arrow-with: Arrowhead.t -> length -> point-source list -> t
+    val double-arrow: length -> PointSource.t list -> t
+    val double-arrow-with: Arrowhead.t -> length -> PointSource.t list -> t
     val render: Style.t -> t -> point -> graphics list
 end = struct
-    type point-source =
-        | Point of point
-        | AnchorPoint of Node.t * Anchor.t
-        | ShiftedPointSource of length * length * point-source
     type t =
-        | Line of point-source list
-        | Arrow of Arrowhead.t * point-source list
-        | DoubleLine of length * point-source list
-        | DoubleArrow of Arrowhead.t * length * point-source list
+        | Line of PointSource.t list
+        | Arrow of Arrowhead.t * PointSource.t list
+        | DoubleLine of length * PointSource.t list
+        | DoubleArrow of Arrowhead.t * length * PointSource.t list
 
-    let point pt = Point pt
-    let anchor node which = AnchorPoint(node, which)
-    let shift-point-source dx dy source =
-        match source with
-            | ShiftedPointSource(dx0, dy0, base-source) -> ShiftedPointSource(dx0 +' dx, dy0 +' dy, base-source)
-            | _ -> ShiftedPointSource(dx, dy, source)
-    let shift-point-source-x dx source = shift-point-source dx 0mm source
-    let shift-point-source-y dy source = shift-point-source 0mm dy source
+    let point = PointSource.point
+    let anchor = PointSource.anchor
+    let shift-point-source = PointSource.shift
+    let shift-point-source-x = PointSource.shift-x
+    let shift-point-source-y = PointSource.shift-y
     let line points = Line points
     let arrow-with head points = Arrow(head, points)
     let arrow points = arrow-with Arrowhead.default points
@@ -74,22 +72,10 @@ end = struct
     let double-arrow-with head gap points = DoubleArrow(head, gap, points)
     let double-arrow gap points = double-arrow-with Arrowhead.default gap points
 
-    let-rec resolve-local-point source =
-        let local-point =
-            match source with
-                | Point(pt) -> pt
-                | AnchorPoint(node, which) -> Node.anchor which node
-                | ShiftedPointSource(dx, dy, base-source) -> Point.shift dx dy (resolve-local-point base-source) in
-        local-point
-
-    let resolve-point (origin-x, origin-y) source =
-        let local-point = resolve-local-point source in
-        Point.shift origin-x origin-y local-point
-
     let-rec resolve-points origin sources =
         match sources with
             | [] -> []
-            | source :: rest -> resolve-point origin source :: resolve-points origin rest
+            | source :: rest -> PointSource.resolve-at origin source :: resolve-points origin rest
 
     let-rec segments points =
         match points with

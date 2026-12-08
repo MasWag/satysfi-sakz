@@ -1,5 +1,26 @@
-%% Named anchors shared by nodes, edge endpoints, and attachments.
-%% This module provides the common anchor vocabulary for the v2 API.
+@require: pervasives
+
+%% Named anchors shared by nodes, edge endpoints, attachments, and bounding boxes.
+%%
+%% An anchor names a point of some *frame*: a reference point (the center), a bounding box,
+%% a boundary (border) function, and optional user-defined named points. `Node` and `Bounds`
+%% build frames and resolve anchors with `resolve`.
+%%
+%% Semantics:
+%% - `center`: the frame's reference point. For every built-in node this is the center of the
+%%   bounding box (for `Node.text-block`, the point it was placed at, around which its box is
+%%   centered); custom nodes may choose another reference point.
+%% - Compass anchors (`north`, `south`, `east`, `west`, `north-east`, ...): on the *boundary*,
+%%   along the ray from the center towards the corresponding point of the bounding box
+%%   (the middle of a side, or a corner). For a rectangle these are the side midpoints and
+%%   corners; for a circle, `north-east` lies on the circle at 45 degrees.
+%% - `direction deg`: on the *boundary*, along the ray from the center at `deg` degrees
+%%   (counter-clockwise from east).
+%% - `relative fx fy`: on the *bounding box*: `(x-min + fx * width, y-min + fy * height)`, so
+%%   `relative 0. 0.` is the south-west corner and `relative 1. 1.` the north-east corner of the
+%%   bounding box. For a non-rectangular shape these points are generally *not* on the shape.
+%% - `named name`: a point defined by the frame itself (e.g. `Node.with-anchor`). Resolving a name
+%%   the frame does not define aborts with `unknown anchor "<name>"`.
 module Anchor: sig
     type t
     val center: t
@@ -7,21 +28,94 @@ module Anchor: sig
     val south: t
     val east: t
     val west: t
+    val north-east: t
+    val north-west: t
+    val south-east: t
+    val south-west: t
+    val direction: float -> t
+    val relative: float -> float -> t
+    val named: string -> t
+    %% `resolve center bbox border lookup anchor`, where `bbox = ((x-min, y-min), (x-max, y-max))`,
+    %% `border angle` is the boundary point in direction `angle` (radians) from `center`, and
+    %% `lookup name` returns a named point, if defined.
+    val resolve: point -> point * point -> (float -> point) -> (string -> point option) -> t -> point
+    %% The point where the ray from `center` at `angle` (radians) leaves the box `bbox`.
+    %% `center` is assumed to lie inside the box. Used as the border of rectangular frames.
+    val box-border: point -> point * point -> float -> point
+    %% Deprecated: only distinguishes the five original anchors
+    %% (`fold center north south east west anchor`); every other anchor yields `center`.
+    %% Use `Node.anchor` or `resolve` instead.
     val fold: 'a -> 'a -> 'a -> 'a -> 'a -> t -> 'a
 end = struct
-    type t = Center | North | South | East | West
+    type t =
+        | Center
+        | Compass of float * float
+        | Direction of float
+        | Relative of float * float
+        | Named of string
 
+    %% Compass anchors are stored as the bounding-box fractions they aim at.
     let center = Center
-    let north = North
-    let south = South
-    let east = East
-    let west = West
+    let north = Compass(0.5, 1.)
+    let south = Compass(0.5, 0.)
+    let east = Compass(1., 0.5)
+    let west = Compass(0., 0.5)
+    let north-east = Compass(1., 1.)
+    let north-west = Compass(0., 1.)
+    let south-east = Compass(1., 0.)
+    let south-west = Compass(0., 0.)
+    let direction deg = Direction(deg)
+    let relative fx fy = Relative(fx, fy)
+    let named name = Named(name)
 
-    let fold center north south east west anchor =
+    let box-point ((x0, y0), (x1, y1)) fx fy =
+        (x0 +' (x1 -' x0) *' fx, y0 +' (y1 -' y0) *' fy)
+
+    let is-zero len = not (len <' 0pt || len >' 0pt)
+    %% Float comparisons (SATySFi has none built in); compared as lengths.
+    let float-lt a b = (1pt *' a) <' (1pt *' b)
+    let float-eq a b = is-zero (1pt *' a -' 1pt *' b)
+    let abs-float v = if float-lt v 0. then 0. -. v else v
+
+    let box-border (cx, cy) ((x0, y0), (x1, y1)) angle =
+        %% Snap negligible components, so that e.g. `north` is exactly above the center.
+        let snap v = if float-lt (abs-float v) 0.000000001 then 0. else v in
+        let (ux, uy) = (snap (cos angle), snap (sin angle)) in
+        %% Distance along the ray to the vertical and horizontal sides it heads for.
+        let along ux lo hi c =
+            if float-lt 0.000000001 ux then Some((hi -' c) *' (1. /. ux))
+            else if float-lt ux (0. -. 0.000000001) then Some((lo -' c) *' (1. /. ux))
+            else None in
+        let along-x = along ux x0 x1 cx in
+        let along-y = along uy y0 y1 cy in
+        let dist =
+            match (along-x, along-y) with
+                | (Some(a), Some(b)) -> if a <' b then a else b
+                | (Some(a), None) -> a
+                | (None, Some(b)) -> b
+                | (None, None) -> 0pt in
+            (cx +' dist *' ux, cy +' dist *' uy)
+
+    let resolve (cx, cy) bbox border lookup anchor =
         match anchor with
-            | Center -> center
-            | North -> north
-            | South -> south
-            | East -> east
-            | West -> west
+            | Center -> (cx, cy)
+            | Relative(fx, fy) -> box-point bbox fx fy
+            | Direction(deg) -> border (deg *. math-pi /. 180.)
+            | Compass(fx, fy) ->
+                let (tx, ty) = box-point bbox fx fy in
+                    if is-zero (tx -' cx) && is-zero (ty -' cy) then (cx, cy)
+                    else border (atan2 ((ty -' cy) /' 1pt) ((tx -' cx) /' 1pt))
+            | Named(name) ->
+                (match lookup name with
+                    | Some(pt) -> pt
+                    | None -> abort-with-message (`unknown anchor "` ^ name ^ `"`))
+
+    let fold c n s e w anchor =
+        match anchor with
+            | Center -> c
+            | Compass(fx, fy) ->
+                if float-eq fx 0.5 then (if float-eq fy 1. then n else if float-eq fy 0. then s else c)
+                else if float-eq fy 0.5 then (if float-eq fx 1. then e else if float-eq fx 0. then w else c)
+                else c
+            | _ -> c
 end
