@@ -172,7 +172,7 @@ let-inline ctx \signal =
         threshold;
         Drawable.of-path (Style.stroke-only 1.2pt blue) curve;
         label ctx (x0 +' x-scale *' 11., y0 -' 0.35cm) {${t}};
-        label ctx (x0 -' 0.4cm, y0 +' 3.5cm) {${x(t)}};
+        label ctx (x0 -' 0.4cm, y0 +' 3.5cm) {${x\paren{t}}};
         label ctx (x0 +' x-scale *' 10.85, threshold-y) {${c}};
     ] (List.map tick [0.; 2.; 4.; 6.; 8.; 10.]) in
     inline-graphics 10.5cm 4.6cm 0pt (Scene.render ctx drawables)
