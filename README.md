@@ -200,7 +200,6 @@ satysfi tests/installed-package-test.saty
 ```
 
 CI runs the tests and compiles every example with SATySFi 0.0.6 (the minimum supported version) and 0.0.11.
-Note that SATySFi 0.0.6 rejects `(` and `)` inside math; use `\paren{...}` instead.
 
 Examples
 --------
