@@ -54,6 +54,11 @@ module Node: sig
     val with-border: (float -> point) -> t -> t
     %% Adds (or overrides) the named anchor `Anchor.named name`.
     val with-anchor: string -> point -> t -> t
+    %% `with-outline (corner1, corner2) paths node` replaces the bounding box and the outline paths,
+    %% keeping the reference point, border, named anchors, and content graphics. Used to reshape a
+    %% node while keeping its content (e.g. by `Callout.make`); update the border with
+    %% `with-border` if the boundary changes.
+    val with-outline: point * point -> path list -> t -> t
     %% Options for content-sized nodes: padding and minimum outer size.
     type fit
     %% `padding horizontal vertical`, measured from the content box to the outer box.
@@ -85,6 +90,9 @@ module Node: sig
     val center: t -> point
     %% The bounding box `((x-min, y-min), (x-max, y-max))`, independent of any style.
     val bounds: t -> point * point
+    %% The outline paths in local coordinates (what `render` paints with the style), e.g. to draw
+    %% the same contour again as a shadow or a highlight.
+    val outline: t -> path list
     val anchor: Anchor.t -> t -> point
     val render: Style.t -> t -> point -> graphics list
 end = struct
@@ -259,6 +267,15 @@ end = struct
             | Node(c, bbox, border, named, paths, graphics) ->
                 Node(c, bbox, border, (name, pt) :: named, paths, graphics)
 
+    let with-outline (p, q) paths node =
+        match node with
+            | Node(c, _, border, named, _, graphics) ->
+                let bbox =
+                    match Bounds.corners (Bounds.of-corners p q) with
+                        | Some(box) -> box
+                        | None -> (p, q) in
+                    Node(c, bbox, border, named, paths, graphics)
+
     let padding px py = Fit(non-negative px, non-negative py, 0pt, 0pt)
     let with-min-size w h options =
         match options with
@@ -304,6 +321,10 @@ end = struct
     let bounds node =
         match node with
             | Node(_, bbox, _, _, _, _) -> bbox
+
+    let outline node =
+        match node with
+            | Node(_, _, _, _, paths, _) -> paths
 
     let-rec lookup name named =
         match named with

@@ -16,6 +16,7 @@
 @require: sakz/bounds
 @require: sakz/content
 @require: sakz/point-source
+@require: sakz/callout
 
 %% Integration test for the *installed* package: it loads SakZ with `@require: sakz/...`
 %% (as downstream documents do) instead of importing `../src`. It needs SakZ to be installed,
@@ -78,6 +79,16 @@ let results = [
         (let a = Node.rectangle (0cm, 0cm) 2cm 1cm in
         let b = Node.rectangle (5cm, 5cm) 2cm 1cm |> Node.next-to Anchor.east 1cm a in
             near-point (Node.anchor Anchor.west b) (2cm, 0cm));
+    check `Callout.make and Node.outline`
+        (let target = Node.rectangle (0cm, 0cm) 1cm 1cm in
+        let body = Node.rectangle (9cm, 9cm) 2cm 1cm |> Node.next-to Anchor.north 1cm target in
+        let c = Callout.make (Callout.rounded 1mm 3mm) (PointSource.anchor target Anchor.north) body in
+            near-point (Node.anchor Callout.tip c) (0cm, 0.5cm)
+            && near-box (Node.bounds c) ((0cm -' 1cm, 0.5cm), (1cm, 2.5cm))
+            && List.length (Node.outline c) == 1
+            && (match Bounds.corners (Callout.body-bounds c) with
+                | Some(box) -> near-box box ((0cm -' 1cm, 1.5cm), (1cm, 2.5cm))
+                | None -> false));
     check `Drawable.group renders every member`
         (List.length (Drawable.render (Drawable.group drawables) (0pt, 0pt)) > 5);
 ]
