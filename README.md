@@ -15,6 +15,7 @@ Core Concepts
   content-sized nodes (`Node.fit`), and custom shapes (`Node.custom`, `Node.with-outline`); `Node.outline`
   exposes the outline paths.
 - `Callout`: speech bubbles: content-sized bodies with a pointer towards a point source, as one contour.
+- `Shadow`: opaque hard shadows of closed paths and node outlines (callouts included), as drawables.
 - `PointSource`: symbolic positions (points, node anchors, shifts) resolved to coordinates.
 - `Edge`: connectors built from point sources, including lines, arrows, double lines, and double arrows.
 - `Bounds`: possibly empty axis-aligned bounding boxes.
@@ -340,6 +341,121 @@ e.g. to draw the same contour again as a shadow or highlight without reconstruct
 
 Callouts support rectangular and rounded-rectangular bodies only.
 
+Shadows
+-------
+
+`Shadow` draws hard shadows: an opaque copy of a closed region, translated by a fixed offset and
+filled with one color. A shadow is an ordinary `Drawable.t`, drawn before the object that casts it.
+A complete document (compile it from the repository root):
+
+```
+@require: base/context
+@require: gr
+@require: stdja
+
+@import: ../src/anchor
+@import: ../src/style
+@import: ../src/content
+@import: ../src/node
+@import: ../src/point-source
+@import: ../src/callout
+@import: ../src/edge
+@import: ../src/drawable
+@import: ../src/shadow
+@import: ../src/scene
+
+let-inline ctx \annotated =
+    let navy = Color.rgb 0.12 0.2 0.45 in
+    let pad = Node.padding 2mm 1mm in
+    let frame = Style.make (Some(0.5pt, navy)) (Some(Color.rgb 0.92 0.95 1.0)) in
+    %% 1 mm to the right and 1 mm down, light gray.
+    let shadow = Shadow.make 1mm (0pt -' 1mm) (Color.gray 0.7) in
+    let model = Node.fit (Node.rounded 1mm) pad (Content.of-inline ctx {model}) (1.2cm, 0.8cm) in
+    let system = Node.fit (Node.rounded 1mm) pad (Content.of-inline ctx {system}) (0cm, 0cm)
+        |> Node.next-to Anchor.east 2cm model in
+    let note =
+        Node.fit Node.rectangle pad (Content.of-inline (set-text-color Color.white ctx) {checked against the system}) (0cm, 0cm)
+            |> Node.next-to Anchor.north 6mm system
+            |> Callout.make (Callout.rounded 1.5mm 3mm) (PointSource.anchor system Anchor.north) in
+    let drawables = [
+        Shadow.behind shadow frame model;
+        Shadow.behind shadow frame system;
+        Drawable.of-edge Style.default (Edge.arrow [Edge.anchor model Anchor.east; Edge.anchor system Anchor.west]);
+        %% The shadow follows the complete contour of the callout, pointer included.
+        Shadow.behind shadow (Style.make None (Some navy)) note;
+    ] in
+    inline-graphics 10cm 2.4cm 0pt (Scene.render ctx drawables)
+in
+
+StdJa.document (| title = {SakZ}; author = {}; show-title = false; show-toc = false; |) '<
+    +p { \annotated; }
+>
+```
+
+### API
+
+```
+Shadow.make dx dy color          %% offset in SakZ coordinates: +x right, +y up
+Shadow.of-path shadow path       %% a closed path, in local coordinates
+Shadow.of-node shadow node       %% every path of Node.outline node
+Shadow.behind shadow style node  %% = Drawable.group [of-node shadow node; Drawable.of-node style node]
+Shadow.offset shadow, Shadow.color shadow
+```
+
+- **Paths:** `of-path` translates the path with SATySFi's native path translation and fills it. It
+  never reconstructs or expands the geometry, so concave and Bézier contours keep their exact shape,
+  and compound paths (e.g. built with `Path.unite`) keep their fill semantics, holes included.
+- **Nodes:** `of-node` reuses `Node.outline`, so the same code handles every shape: built-in nodes,
+  custom nodes, and callouts (whose single contour includes the pointer). A node with several outline
+  paths casts the shadow of each, filled path by path as in `Node.render`. Text and other content
+  graphics cast no shadow, and the node's style is irrelevant. A node without outline paths (such as
+  `Node.text-block`) casts an empty shadow: nothing is drawn and the bounds are empty.
+- **Closed regions only:** shadows are fills. Open paths are closed implicitly (PDF semantics), and
+  stroked edges, open curves, and text are not meant to cast shadows. The shadow covers the fill
+  region of the outline; the foreground stroke is not included in it.
+
+### Rendering order and composition
+
+`Shadow.behind` is the common case: the shadow, then the node on top. Use `of-node` / `of-path`
+separately to control the order, e.g. to draw all shadows of a scene first so that no shadow covers an
+edge or a neighboring node:
+
+```
+List.concat [
+    List.map (Shadow.of-node shadow) nodes;
+    edges;
+    List.map (Drawable.of-node style) nodes;
+]
+```
+
+Shadows work with every `Drawable` operation (`group`, `shift`, `at`, `attach`, `align`, `next-to`)
+and with `Scene.render`; the rendering origin and the shadow offset are each applied exactly once, so
+moving a shadowed group keeps the shadow at its offset from the object.
+
+### Bounds and anchors
+
+- Shadows never change the node: `Node.bounds` and all anchors (including `Callout.tip`) stay those of
+  the node itself.
+- Shadows are purely graphical, so they have geometric bounds: the bounds of the translated paths
+  (for `Shadow.of-node`, the union over the outline paths). For callouts and the built-in shapes this
+  is the node's bounding box translated by the offset; for a custom node it follows the outline paths,
+  not the declared bounding box. Geometric bounds rely on SATySFi's native bounding-box computation,
+  which may underestimate the extent of certain Bézier curves (see Limitations; `Drawable.with-bounds`
+  supplies exact ones).
+- A group containing a node and its shadow (e.g. `Shadow.behind`) has the union of both as bounds, so
+  `Drawable.align` and `Drawable.next-to` applied to it take the shadow into account. To position by
+  the node alone, position the node first (`Node.next-to`, `Node.align`, ...) and add the shadow
+  afterwards.
+
+### Limitations
+
+Shadows are opaque: no transparency, blur, or spread. A shadow covers whatever was drawn before it,
+including other shadows, and the color is used as is (no blending with the background).
+
+A shadow is drawn behind the node, not cut out of it: with a foreground style without fill (e.g.
+`Style.stroke-only` or `Style.default`), the shadow shows through the node's interior. Give the node a
+fill (e.g. white) to hide it.
+
 Paths
 -----
 
@@ -447,8 +563,8 @@ Edge cases and limitations
   A robust offset-polyline construction is left for future work.
 - Arrowheads are drawn only at the end of an edge. Paths and shapes have no anchors (wrap them in
   `Node.custom` to give them anchors).
-- SATySFi's bounding-box primitives only consider the end points of path segments, not Bézier control
-  points, so geometric bounds of curves can be too small where a curve bulges beyond its end points.
+- Geometric bounds rely on SATySFi's native bounding-box computation, which may underestimate the
+  extent of certain Bézier curves (e.g. some curves whose extremes lie between their end points).
   Nodes (declared bounds), straight segments, text, circles, ellipses, and rounded rectangles are exact.
   Use `Drawable.with-bounds` to supply exact bounds for such curves.
 - Positioning (`align`, `next-to`) is exact for translation-invariant drawables (all built-in ones);
@@ -462,6 +578,7 @@ Edge cases and limitations
   north/south/east/west anchors end at the text's actual extent. `Anchor.fold` is deprecated; it
   only distinguishes the five original anchors.
 - Compatibility (callouts): additions only: the `Callout` module, `Node.outline`, and `Node.with-outline`.
+- Compatibility (shadows): additions only: the `Shadow` module.
 - Compatibility (arrows): existing APIs are unchanged. The default open arrowhead is drawn as one joined stroke
   whose tip lands exactly on the end point; previously its mitre overshot the end point by the stroke
   thickness (0.5pt with `Style.default`). Repeated points in edges are now ignored instead of producing

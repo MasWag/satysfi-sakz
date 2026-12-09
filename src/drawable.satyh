@@ -28,12 +28,11 @@
 %% Stroke thickness is never included, so these are not painted bounds; use `Bounds.inflate`
 %% to over-approximate them (mitre joins can still exceed half the stroke width).
 %%
-%% Limitation: SATySFi's bounding-box primitives only take the end points of path segments into
-%% account, not Bezier control points or curve extremes. Geometric bounds of curved paths (and
-%% edges/graphics containing them) can therefore be too small where a curve bulges beyond its
-%% end points. Straight segments, text, and nodes (whose bounds are declared) are exact; circles,
-%% ellipses, and rounded rectangles are exact too, as their segment end points are their extremes.
-%% Use `with-bounds` to supply exact bounds where this matters.
+%% Limitation: geometric bounds rely on SATySFi's native bounding-box computation, which may
+%% underestimate the extent of certain Bezier curves (e.g. some curves whose extremes lie between
+%% their end points). Straight segments, text, and nodes (whose bounds are declared) are exact;
+%% circles, ellipses, and rounded rectangles are exact too, as their segment end points are their
+%% extremes. Use `with-bounds` to supply exact bounds where this matters.
 %%
 %% Raw graphics from `of-graphics` are measured by rendering them at the origin in question,
 %% so the rendering function need not be translation-invariant; `of-graphics-with-bounds`

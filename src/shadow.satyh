@@ -1,0 +1,76 @@
+@require: list
+@import: ./node
+@import: ./style
+@import: ./drawable
+
+%% Hard shadows: opaque copies of closed regions, translated by a fixed offset and filled with a
+%% single color, drawn as ordinary drawables (typically before the object that casts them).
+%%
+%% Coordinates: offsets follow SakZ conventions (local coordinates, x to the right, y upwards), so
+%% `make 1mm (0pt -' 1mm) c` casts a shadow to the lower right. Shadows are drawables in local
+%% coordinates: `Drawable.render` applies the rendering origin once and the offset once, and all
+%% `Drawable` positioning operations (`shift`, `at`, `attach`, `align`, `next-to`, `group`) move a
+%% shadow like any other drawable.
+%%
+%% Shadows are meant for closed, filled regions. A path is filled as given (PDF semantics: open
+%% subpaths are closed implicitly; compound paths keep their fill rule), and no stroke is drawn,
+%% so a shadow covers the fill region of the outline, not the stroke of the foreground object.
+%% Stroked edges, open curves, and text do not cast shadows. The geometry is never reconstructed
+%% or expanded: a shadow is the same path, translated.
+%%
+%% Shadows are opaque: there is no transparency, blur, or spread, and a shadow simply covers
+%% whatever was drawn before it.
+module Shadow: sig
+    type t
+    %% `make dx dy color`: a shadow offset by (dx, dy) and painted with `color`.
+    val make: length -> length -> color -> t
+    val offset: t -> length * length
+    val color: t -> color
+    %% The shadow of a closed path given in local coordinates: the path translated by the
+    %% offset and filled. Its bounds are geometric bounds (see `Drawable`), which rely on
+    %% SATySFi's native bounding-box computation and may underestimate the extent of certain
+    %% Bezier curves; use `Drawable.with-bounds` where exact bounds matter.
+    val of-path: t -> path -> Drawable.t
+    %% The shadow of a node: every path of `Node.outline node` (e.g. the complete contour of a
+    %% callout, pointer included), translated by the offset and filled, path by path as in
+    %% `Node.render`: `of-node shadow node` = `Drawable.group (List.map (of-path shadow) (Node.outline node))`.
+    %% Content graphics (text) cast no shadow, the node's style is irrelevant, and a node without
+    %% outline paths (e.g. `Node.text-block`) gives an empty drawable with empty bounds. As for
+    %% `of-path`, the bounds are geometric: the union of the bounds of the translated outline
+    %% paths (for the built-in shapes and callouts, the node's bounding box translated by the
+    %% offset), not the node's declared layout bounds. The node itself, its bounds, and its
+    %% anchors are not changed.
+    val of-node: t -> Node.t -> Drawable.t
+    %% `behind shadow style node` = `Drawable.group [of-node shadow node; Drawable.of-node style node]`:
+    %% the node drawn with `style` on top of its shadow. The bounds of the group include the
+    %% shadow, so `Drawable.align` and `Drawable.next-to` applied to it take the shadow into
+    %% account; to position by the node alone, position the node (e.g. with `Node.next-to`) before
+    %% calling `behind`, or position `Drawable.of-node` and the shadow separately.
+    %% The shadow is drawn first, so it is visible through a node drawn without fill.
+    val behind: t -> Style.t -> Node.t -> Drawable.t
+end = struct
+    type t = Shadow of length * length * color
+
+    let make dx dy color = Shadow(dx, dy, color)
+
+    let offset shadow =
+        match shadow with
+            | Shadow(dx, dy, _) -> (dx, dy)
+
+    let color shadow =
+        match shadow with
+            | Shadow(_, _, c) -> c
+
+    let translated shadow drawable =
+        let (dx, dy) = offset shadow in
+            Drawable.shift dx dy drawable
+
+    let of-path shadow path =
+        translated shadow (Drawable.of-path (Style.fill-only (color shadow)) path)
+
+    let of-node shadow node =
+        Drawable.group (List.map (of-path shadow) (Node.outline node))
+
+    let behind shadow style node =
+        Drawable.group [of-node shadow node; Drawable.of-node style node]
+end
