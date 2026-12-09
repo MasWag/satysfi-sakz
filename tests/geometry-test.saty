@@ -16,6 +16,7 @@
 @import: ../src/shape
 @import: ../src/drawable
 @import: ../src/point
+@import: ../src/shadow
 
 %% Geometry regression tests.
 %% Every check is evaluated while the document is type-checked and evaluated;
@@ -544,7 +545,116 @@ let callout-results = [
                 [(0cm, 3cm); (2.1cm, 1.1cm); (0cm -' 2.1cm, 0cm -' 1.05cm); (5cm, 0cm -' 0.9cm); (0cm -' 3cm, 0.95cm); (1cm, 0cm -' 9cm)]);
 ]
 
-let passed = List.fold-left (fun acc n -> acc + n) 0 (List.append results callout-results)
+%% Shadows.
+let gray-shadow dx dy = Shadow.make dx dy (Color.gray 0.5)
+let shift-box dx dy ((x0, y0), (x1, y1)) = ((x0 +' dx, y0 +' dy), (x1 +' dx, y1 +' dy))
+%% A concave polygon (an arrow-like notch).
+let concave = Gr.polygon (0cm, 0cm) [(3cm, 0cm); (3cm, 2cm); (1.5cm, 0.5cm); (0cm, 2cm)]
+let rendered d origin = Drawable.render d origin
+let rendered-box d origin = graphics-bbox (rendered d origin)
+%% The bounding boxes of the first and last rendered graphics of a drawable (shadow, foreground).
+let first-last-boxes d =
+    let gs = rendered d (0pt, 0pt) in
+        match (gs, List.reverse gs) with
+            | (g :: _, h :: _) -> Some((get-graphics-bbox g, get-graphics-bbox h))
+            | _ -> None
+%% The shadow lies exactly (dx, dy) away from the foreground.
+let displaced dx dy d =
+    match first-last-boxes d with
+        | Some((sb, fb)) -> near-box sb (shift-box dx dy fb)
+        | None -> false
+let two-paths = Node.custom (0cm, 0cm) ((0cm -' 1cm, 0cm -' 1cm), (2cm, 1cm))
+    [Gr.rectangle (0cm -' 1cm, 0cm -' 1cm) (0cm, 1cm); Gr.circle (1.5cm, 0cm) 5mm]
+let shadow-callout = Callout.make (Callout.rounded 2mm 4mm) (pt-of (5cm, 2cm)) body
+
+let shadow-results = [
+    check `shadow: path translated by positive, negative, and zero offsets`
+        (List.fold-left (fun acc (dx, dy) -> (
+            let d = Shadow.of-path (gray-shadow dx dy) concave in
+            let expected = shift-box dx dy (get-path-bbox concave) in
+                acc && List.length (rendered d origin) == 1
+                    && near-box (rendered-box d origin) expected
+                    && near-bounds (Drawable.local-bounds d) expected))
+            true [(1mm, 0cm -' 2mm); (0cm -' 3mm, 4mm); (0cm, 0cm); (0cm -' 1mm, 0cm -' 1mm)]);
+    check `shadow: rendering origin and offset are each applied once`
+        (let d = Shadow.of-path (gray-shadow 1mm (0cm -' 2mm)) concave in
+        let expected = shift-box (1cm +' 1mm) (2cm -' 2mm) (get-path-bbox concave) in
+            near-box (rendered-box d (1cm, 2cm)) expected
+            && near-bounds (Drawable.bounds d (1cm, 2cm)) expected);
+    check `shadow: accessors`
+        (let s = gray-shadow 1mm (0cm -' 2mm) in
+        let (dx, dy) = Shadow.offset s in
+            near dx 1mm && near dy (0cm -' 2mm)
+            && (match Shadow.color s with
+                | Gray(g) -> near (1pt *' g) 0.5pt
+                | _ -> false));
+    check `shadow: every outline path of a node, in order`
+        (let gs = rendered (Shadow.of-node (gray-shadow 1mm 1mm) two-paths) origin in
+        let expected = List.map (fun p -> shift-box 1mm 1mm (get-path-bbox p)) (Node.outline two-paths) in
+        let-rec same gs bs =
+            match (gs, bs) with
+                | ([], []) -> true
+                | (g :: gs, b :: bs) -> near-box (get-graphics-bbox g) b && same gs bs
+                | _ -> false in
+            List.length gs == 2 && same gs expected);
+    check `shadow: a callout's shadow includes its pointer`
+        (let d = Shadow.of-node (gray-shadow 1mm (0cm -' 1mm)) shadow-callout in
+        let expected = shift-box 1mm (0cm -' 1mm) (Node.bounds shadow-callout) in
+        let (tx, ty) = Node.anchor Callout.tip shadow-callout in
+        let ((_, _), (x1, y1)) = expected in
+            List.length (rendered d origin) == 1
+            && near-box (rendered-box d origin) expected
+            && near-bounds (Drawable.local-bounds d) expected
+            %% the upper-right corner of the shadow is the shifted tip (5cm, 2cm)
+            && near-point (tx +' 1mm, ty -' 1mm) (x1, y1) && near-point (x1, y1) (5cm +' 1mm, 2cm -' 1mm));
+    check `shadow: a node without outline paths casts an empty shadow`
+        (let d = Shadow.of-node (gray-shadow 1mm 1mm) (Node.custom (0cm, 0cm) ((0cm, 0cm), (1cm, 1cm)) []) in
+            List.length (rendered d origin) == 0 && Bounds.is-empty (Drawable.local-bounds d));
+    check `shadow: the node's bounds and anchors are unchanged`
+        (let snapshot = (Node.bounds shadow-callout, Node.anchor Anchor.north-east shadow-callout, Node.anchor Callout.tip shadow-callout) in
+        let _ = Shadow.behind (gray-shadow 2mm 2mm) thin shadow-callout in
+        let (b, ne, tip) = snapshot in
+            near-box (Node.bounds shadow-callout) b
+            && near-point (Node.anchor Anchor.north-east shadow-callout) ne
+            && near-point (Node.anchor Callout.tip shadow-callout) tip
+            && near-box b ((0cm -' 2cm, 0cm -' 1cm), (5cm, 2cm)));
+    check `shadow: behind = shadow under the node; bounds include both`
+        (let d = Shadow.behind (gray-shadow 1mm (0cm -' 2mm)) thin body in
+            List.length (rendered d origin) == 2
+            && displaced 1mm (0cm -' 2mm) d
+            && near-bounds (Drawable.local-bounds d) ((0cm -' 2cm, 0cm -' 1cm -' 2mm), (2cm +' 1mm, 1cm)));
+    check `shadow: shift, at, attach, align, next-to, and group keep the displacement`
+        (let s = gray-shadow (0cm -' 1mm) (0cm -' 1.5mm) in
+        let d = Shadow.behind s thin (Node.rectangle (0cm, 0cm) 2cm 1cm) in
+        let other = Node.rectangle (5cm, 5cm) 1cm 1cm in
+        let moved = [
+            Drawable.shift 3cm 1cm d;
+            Drawable.at (PointSource.point (1cm, 1cm)) d;
+            Drawable.attach other Anchor.north (0cm, 1cm) d;
+            Drawable.align Anchor.south-west (0cm, 0cm) d;
+            Drawable.next-to Anchor.east 1cm (Drawable.of-node thin other) d;
+            Drawable.group [d] |> Drawable.shift 1cm 1cm;
+            Drawable.group [Shadow.of-node s body; Drawable.of-node thin body] |> Drawable.shift (0cm -' 2cm) 3cm;
+        ] in
+            List.fold-left (fun acc m -> acc && displaced (0cm -' 1mm) (0cm -' 1.5mm) m) true moved
+            && List.fold-left (fun acc m -> acc && displaced (0cm -' 1mm) (0cm -' 1.5mm) m) true
+                (List.map (fun m -> Drawable.group [m] |> Drawable.shift 1cm 0cm) moved));
+    check `shadow: align and next-to on a shadowed group consider the shadow`
+        (let d = Shadow.behind (gray-shadow (0cm -' 1mm) (0cm -' 1.5mm)) thin (Node.rectangle (0cm, 0cm) 2cm 1cm) in
+        let aligned = Drawable.align Anchor.south-west (0cm, 0cm) d in
+            near-bounds (Drawable.local-bounds aligned) ((0cm, 0cm), (2cm +' 1mm, 1cm +' 1.5mm))
+            && (match first-last-boxes aligned with
+                | Some((_, fb)) -> near-box fb ((1mm, 1.5mm), (2cm +' 1mm, 1cm +' 1.5mm))
+                | None -> false));
+    check `shadow: rendering a shadowed node at a nonzero origin`
+        (let d = Shadow.behind (gray-shadow 1mm 1mm) thin shadow-callout in
+        let gs = rendered d (1cm, 2cm) in
+        let ((x0, y0), (x1, y1)) = Node.bounds shadow-callout in
+            near-box (graphics-bbox gs) ((x0 +' 1cm, y0 +' 2cm), (x1 +' 1cm +' 1mm, y1 +' 2cm +' 1mm))
+            && near-bounds (Drawable.bounds d (1cm, 2cm)) ((x0 +' 1cm, y0 +' 2cm), (x1 +' 1cm +' 1mm, y1 +' 2cm +' 1mm)));
+]
+
+let passed = List.fold-left (fun acc n -> acc + n) 0 (List.concat [results; callout-results; shadow-results])
 
 let-inline ctx \passed-count = read-inline ctx (embed-string (arabic passed))
 
@@ -638,6 +748,15 @@ let-inline ctx \context-checks =
         check `bounds: a node drawable has the node's layout bounds`
             (let n = Node.fit (Node.rounded 1mm) pad (Content.of-inline ctx {node}) (1cm, 1cm) in
                 near-bounds (Drawable.local-bounds (Drawable.of-node Style.none n)) (Node.bounds n));
+        check `shadow: a text-only node casts an empty shadow`
+            (let d = Shadow.of-node (Shadow.make 1mm 1mm Color.black) (Node.text-block ctx (0cm, 0cm) [{shadowless}]) in
+                List.length (Drawable.render d (0pt, 0pt)) == 0 && Bounds.is-empty (Drawable.local-bounds d));
+        check `shadow: content does not cast a shadow`
+            (let n = Node.fit (Node.rounded 1mm) pad (Content.of-inline ctx {text}) (1cm, 1cm) in
+            let gs = Drawable.render (Shadow.of-node (Shadow.make 1mm (0pt -' 1mm) Color.black) n) (0pt, 0pt) in
+            let ((x0, y0), (x1, y1)) = Node.bounds n in
+                List.length gs == 1 && List.length (Node.render Style.none n (0pt, 0pt)) > 0
+                && near-box (graphics-bbox gs) ((x0 +' 1mm, y0 -' 1mm), (x1 +' 1mm, y1 -' 1mm)));
     ] in
     let count = List.fold-left (fun acc n -> acc + n) 0 content-checks in
         read-inline ctx (embed-string (arabic count))

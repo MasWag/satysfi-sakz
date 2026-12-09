@@ -17,6 +17,7 @@
 @require: sakz/content
 @require: sakz/point-source
 @require: sakz/callout
+@require: sakz/shadow
 
 %% Integration test for the *installed* package: it loads SakZ with `@require: sakz/...`
 %% (as downstream documents do) instead of importing `../src`. It needs SakZ to be installed,
@@ -89,6 +90,19 @@ let results = [
             && (match Bounds.corners (Callout.body-bounds c) with
                 | Some(box) -> near-box box ((0cm -' 1cm, 1.5cm), (1cm, 2.5cm))
                 | None -> false));
+    check `Shadow.of-node and Shadow.behind`
+        (let target = Node.rectangle (0cm, 0cm) 1cm 1cm in
+        let body = Node.rectangle (9cm, 9cm) 2cm 1cm |> Node.next-to Anchor.north 1cm target in
+        let c = Callout.make (Callout.rounded 1mm 3mm) (PointSource.anchor target Anchor.north) body in
+        let s = Shadow.make 1mm (0cm -' 1mm) (Color.gray 0.7) in
+            List.length (Drawable.render (Shadow.of-node s c) (0pt, 0pt)) == 1
+            && (match Bounds.corners (Drawable.local-bounds (Shadow.of-node s c)) with
+                | Some(box) -> near-box box ((0cm -' 0.9cm, 0.4cm), (1.1cm, 2.4cm))
+                | None -> false)
+            && (match Bounds.corners (Drawable.local-bounds (Shadow.behind s Style.default c)) with
+                | Some(box) -> near-box box ((0cm -' 1cm, 0.4cm), (1.1cm, 2.5cm))
+                | None -> false)
+            && near-box (Node.bounds c) ((0cm -' 1cm, 0.5cm), (1cm, 2.5cm)));
     check `Drawable.group renders every member`
         (List.length (Drawable.render (Drawable.group drawables) (0pt, 0pt)) > 5);
 ]
