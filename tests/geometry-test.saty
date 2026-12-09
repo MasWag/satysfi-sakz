@@ -607,6 +607,11 @@ let shadow-results = [
             && near-bounds (Drawable.local-bounds d) expected
             %% the upper-right corner of the shadow is the shifted tip (5cm, 2cm)
             && near-point (tx +' 1mm, ty -' 1mm) (x1, y1) && near-point (x1, y1) (5cm +' 1mm, 2cm -' 1mm));
+    check `shadow: node shadows have geometric bounds, not the declared bounding box`
+        (let n = Node.custom (0cm, 0cm) ((0cm -' 3cm, 0cm -' 3cm), (3cm, 3cm)) [Gr.rectangle (0cm, 0cm) (1cm, 1cm)] in
+        let d = Shadow.of-node (gray-shadow 1mm (0cm -' 2mm)) n in
+            near-bounds (Drawable.local-bounds d) ((1mm, 0cm -' 2mm), (1cm +' 1mm, 1cm -' 2mm))
+            && near-box (Node.bounds n) ((0cm -' 3cm, 0cm -' 3cm), (3cm, 3cm)));
     check `shadow: a node without outline paths casts an empty shadow`
         (let d = Shadow.of-node (gray-shadow 1mm 1mm) (Node.custom (0cm, 0cm) ((0cm, 0cm), (1cm, 1cm)) []) in
             List.length (rendered d origin) == 0 && Bounds.is-empty (Drawable.local-bounds d));

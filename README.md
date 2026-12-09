@@ -436,10 +436,12 @@ moving a shadowed group keeps the shadow at its offset from the object.
 
 - Shadows never change the node: `Node.bounds` and all anchors (including `Callout.tip`) stay those of
   the node itself.
-- `Shadow.of-node` has the node's bounding box translated by the offset (layout bounds, like
-  `Drawable.of-node`, exact for callouts and the built-in shapes). `Shadow.of-path` has geometric
-  bounds, which can be too small for curves bulging beyond their segment end points (see Limitations;
-  `Drawable.with-bounds` supplies exact ones).
+- Shadows are purely graphical, so they have geometric bounds: the bounds of the translated paths
+  (for `Shadow.of-node`, the union over the outline paths). For callouts and the built-in shapes this
+  is the node's bounding box translated by the offset; for a custom node it follows the outline paths,
+  not the declared bounding box. Geometric bounds rely on SATySFi's native bounding-box computation,
+  which may underestimate the extent of certain Bézier curves (see Limitations; `Drawable.with-bounds`
+  supplies exact ones).
 - A group containing a node and its shadow (e.g. `Shadow.behind`) has the union of both as bounds, so
   `Drawable.align` and `Drawable.next-to` applied to it take the shadow into account. To position by
   the node alone, position the node first (`Node.next-to`, `Node.align`, ...) and add the shadow
@@ -449,6 +451,10 @@ moving a shadowed group keeps the shadow at its offset from the object.
 
 Shadows are opaque: no transparency, blur, or spread. A shadow covers whatever was drawn before it,
 including other shadows, and the color is used as is (no blending with the background).
+
+A shadow is drawn behind the node, not cut out of it: with a foreground style without fill (e.g.
+`Style.stroke-only` or `Style.default`), the shadow shows through the node's interior. Give the node a
+fill (e.g. white) to hide it.
 
 Paths
 -----
@@ -557,8 +563,8 @@ Edge cases and limitations
   A robust offset-polyline construction is left for future work.
 - Arrowheads are drawn only at the end of an edge. Paths and shapes have no anchors (wrap them in
   `Node.custom` to give them anchors).
-- SATySFi's bounding-box primitives only consider the end points of path segments, not Bézier control
-  points, so geometric bounds of curves can be too small where a curve bulges beyond its end points.
+- Geometric bounds rely on SATySFi's native bounding-box computation, which may underestimate the
+  extent of certain Bézier curves (e.g. some curves whose extremes lie between their end points).
   Nodes (declared bounds), straight segments, text, circles, ellipses, and rounded rectangles are exact.
   Use `Drawable.with-bounds` to supply exact bounds for such curves.
 - Positioning (`align`, `next-to`) is exact for translation-invariant drawables (all built-in ones);

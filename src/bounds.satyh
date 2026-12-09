@@ -14,8 +14,8 @@ module Bounds: sig
     %% The box spanned by two opposite corners, given in any order.
     val of-corners: point -> point -> t
     %% The union of `get-graphics-bbox` over the graphics (empty for an empty list).
-    %% Note that SATySFi only considers the end points of path segments, not Bezier control
-    %% points, so curves bulging beyond their end points are not fully covered.
+    %% Note that SATySFi's native computation may underestimate the extent of certain Bezier
+    %% curves (see `Drawable`).
     val of-graphics: graphics list -> t
     val union: t -> t -> t
     val union-all: t list -> t
